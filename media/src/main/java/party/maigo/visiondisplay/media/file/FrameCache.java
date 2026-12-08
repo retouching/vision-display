@@ -1,0 +1,120 @@
+/*
+ * Copyright 2026 retouching
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package party.maigo.visiondisplay.media.file;
+
+import java.nio.file.Path;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.locks.ReentrantLock;
+import org.jspecify.annotations.Nullable;
+import party.maigo.visiondisplay.api.source.RenderOptions;
+import party.maigo.visiondisplay.core.provider.IndexedFrame;
+
+/**
+ * Byte-bounded LRU cache of decoded {@link IndexedFrame} instances shared across screens (P4, P9).
+ *
+ * <p>Eviction order is least-recently-used. Evicting an entry removes only the cache's reference: any active
+ * {@link StaticImageProvider} that already received the {@link IndexedFrame} continues to serve it safely.
+ *
+ * <p>Thread-safe: all mutable state ({@code entries} and {@code usedBytes}) is guarded by {@code lock}.
+ */
+final class FrameCache {
+    private final long maxBytes;
+    private final ReentrantLock lock = new ReentrantLock();
+    private final LinkedHashMap<Key, IndexedFrame> entries = new LinkedHashMap<>(16, 0.75f, true);
+    private long usedBytes;
+
+    FrameCache(long maxBytes) {
+        if (maxBytes < 1L) {
+            throw new IllegalArgumentException("maxBytes must be positive: " + maxBytes);
+        }
+
+        this.maxBytes = maxBytes;
+    }
+
+    @Nullable IndexedFrame lookup(Key key) {
+        Objects.requireNonNull(key, "key");
+
+        lock.lock();
+        try {
+            return entries.get(key);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    void put(Key key, IndexedFrame frame) {
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(frame, "frame");
+
+        long frameBytes = frame.pixels().length;
+        if (frameBytes > maxBytes) {
+            return;
+        }
+
+        lock.lock();
+        try {
+            IndexedFrame previous = entries.put(key, frame);
+            if (previous != null) {
+                usedBytes -= previous.pixels().length;
+            }
+
+            usedBytes += frameBytes;
+            evictToLimit();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    long usedBytes() {
+        lock.lock();
+        try {
+            return usedBytes;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    void clear() {
+        lock.lock();
+        try {
+            entries.clear();
+            usedBytes = 0L;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void evictToLimit() {
+        Iterator<Map.Entry<Key, IndexedFrame>> iterator = entries.entrySet().iterator();
+
+        while (usedBytes > maxBytes && iterator.hasNext()) {
+            Map.Entry<Key, IndexedFrame> oldest = iterator.next();
+            usedBytes -= oldest.getValue().pixels().length;
+            iterator.remove();
+        }
+    }
+
+    record Key(Path file, RenderOptions options, int columns, int rows, long paletteHash) {
+        Key {
+            Objects.requireNonNull(file, "file");
+            Objects.requireNonNull(options, "options");
+        }
+    }
+}

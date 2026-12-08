@@ -13,8 +13,12 @@ val shadowJarTask =
         archiveBaseName = if (isPluginModule) "VisionDisplay" else "vision-display-cli"
         archiveClassifier = ""
 
+        filesMatching("META-INF/services/**") {
+            duplicatesStrategy = DuplicatesStrategy.INCLUDE
+        }
         mergeServiceFiles()
         relocate("org.replikativ", "party.maigo.visiondisplay.libs.replikativ")
+        relocate("com.twelvemonkeys", "party.maigo.visiondisplay.libs.twelvemonkeys")
     }
 
 if (isPluginModule) {
