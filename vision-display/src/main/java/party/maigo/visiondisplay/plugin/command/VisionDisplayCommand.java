@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -71,11 +72,13 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
     private static final String PERM_REMOVE = "visiondisplay.command.remove";
     private static final String PERM_LIST = "visiondisplay.command.list";
     private static final String PERM_SOURCE = "visiondisplay.command.source";
+    private static final String PERM_PLAYER = "visiondisplay.command.player";
     private static final String PERM_RELOAD = "visiondisplay.command.reload";
 
-    private static final String ROOT_USAGE = "/vd <create|remove|list|source|reload>";
+    private static final String ROOT_USAGE = "/vd <create|remove|list|source|player|reload>";
     private static final double TARGET_RANGE_BLOCKS = 10.0;
-    private static final List<String> SUBCOMMANDS = List.of("create", "remove", "list", "source", "reload");
+    private static final List<String> SUBCOMMANDS = List.of("create", "remove", "list", "source", "player", "reload");
+    private static final List<String> PLAYER_ACTIONS = List.of("set", "clear");
     private static final List<String> OPTION_SUGGESTIONS = List.of(
             "fit=fit",
             "fit=fill",
@@ -96,6 +99,8 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
     private final Function<CommandSender, Reply> replyFactory;
     private final Executor ioExecutor;
     private final Consumer<Reply> reloadAction;
+    private final Function<String, Optional<UUID>> playerResolver;
+    private final Supplier<List<String>> onlinePlayerNames;
     private final System.Logger logger;
 
     /**
@@ -111,6 +116,8 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
      * @param replyFactory creates thread-safe reply handles for Bukkit command senders
      * @param ioExecutor virtual-thread executor used for S8 path confinement
      * @param reloadAction reloads {@code config.yml} and {@code messages.yml} off the server thread
+     * @param playerResolver resolves a player name or UUID string to a {@link UUID} without blocking
+     * @param onlinePlayerNames supplies current online player names for tab completion
      * @param logger the plugin logger
      */
     public VisionDisplayCommand(
@@ -124,6 +131,8 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
             Function<CommandSender, Reply> replyFactory,
             Executor ioExecutor,
             Consumer<Reply> reloadAction,
+            Function<String, Optional<UUID>> playerResolver,
+            Supplier<List<String>> onlinePlayerNames,
             System.Logger logger) {
         this.screenCreator = Objects.requireNonNull(screenCreator, "screenCreator");
         this.service = Objects.requireNonNull(service, "service");
@@ -135,6 +144,8 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         this.replyFactory = Objects.requireNonNull(replyFactory, "replyFactory");
         this.ioExecutor = Objects.requireNonNull(ioExecutor, "ioExecutor");
         this.reloadAction = Objects.requireNonNull(reloadAction, "reloadAction");
+        this.playerResolver = Objects.requireNonNull(playerResolver, "playerResolver");
+        this.onlinePlayerNames = Objects.requireNonNull(onlinePlayerNames, "onlinePlayerNames");
         this.logger = Objects.requireNonNull(logger, "logger");
     }
 
@@ -171,6 +182,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
                 case "remove" -> handleRemove(actor, args, messages);
                 case "list" -> handleList(actor, messages);
                 case "source" -> handleSource(actor, args, messages);
+                case "player" -> handlePlayer(actor, args, messages);
                 case "reload" -> handleReload(actor, messages);
                 default -> actor.reply().send(messages.unknownSubcommand(args[0], ROOT_USAGE));
             }
@@ -207,6 +219,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         return switch (sub) {
             case "remove" -> args.length == 2 ? filterPrefix(screenIds(), args[1]) : List.of();
             case "source" -> completeSource(args);
+            case "player" -> completePlayer(args);
             default -> List.of();
         };
     }
@@ -422,6 +435,114 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         }
     }
 
+    private void handlePlayer(CommandActor actor, String[] args, Messages messages) {
+        if (!actor.hasPermission(PERM_PLAYER)) {
+            actor.reply().send(messages.noPermission(PERM_PLAYER));
+            return;
+        }
+        if (args.length < 4) {
+            actor.reply().send(messages.usage("/vd player <id> <player> <set image <file> [options]|clear>"));
+            return;
+        }
+
+        String id = args[1];
+        Optional<Screen> screenOpt = service.screen(id);
+        if (screenOpt.isEmpty()) {
+            actor.reply().send(messages.screenNotFound(id));
+            return;
+        }
+
+        String playerArg = args[2];
+        Optional<UUID> targetPlayerOpt = playerResolver.apply(playerArg);
+        if (targetPlayerOpt.isEmpty()) {
+            actor.reply().send(messages.playerNotFound(playerArg));
+            return;
+        }
+
+        Screen screen = screenOpt.get();
+        UUID targetPlayer = targetPlayerOpt.get();
+        String action = args[3].toLowerCase(Locale.ROOT);
+
+        if ("clear".equals(action) || "reset".equals(action)) {
+            if (args.length != 4) {
+                actor.reply().send(messages.usage("/vd player <id> <player> clear"));
+                return;
+            }
+
+            screen.clearSource(targetPlayer);
+            actor.reply().send(messages.playerSourceCleared(screen.id(), playerArg));
+            return;
+        }
+
+        if (!"set".equals(action)) {
+            actor.reply().send(messages.usage("/vd player <id> <player> <set image <file> [options]|clear>"));
+            return;
+        }
+
+        if (args.length < 6) {
+            actor.reply()
+                    .send(messages.usage(
+                            "/vd player <id> <player> set image <file> [fit=...] [dither=...] [alpha=...]"));
+            return;
+        }
+
+        String type = args[4].toLowerCase(Locale.ROOT);
+        if (!"image".equals(type)) {
+            actor.reply().send(messages.sourceUnsupportedType(args[4]));
+            return;
+        }
+
+        String fileArg = args[5];
+        ArgumentParsers.ParsedOptions parsedOptions = ArgumentParsers.parseRenderOptions(args, 6);
+        if (parsedOptions.options() == null) {
+            actor.reply()
+                    .send(messages.sourceInvalidOption(
+                            parsedOptions.invalidToken() != null ? parsedOptions.invalidToken() : ""));
+            return;
+        }
+
+        try {
+            MediaPaths.validateRelativePath(fileArg);
+        } catch (SourceRefusedException refused) {
+            logger.log(
+                    System.Logger.Level.DEBUG,
+                    "Refused per-player image path for screen {0}: {1}",
+                    LogSanitizer.sanitizeForLog(id),
+                    LogSanitizer.sanitizeForLog(fileArg));
+            actor.reply().send(messages.sourceFileRefused(refusalReason(refused)));
+            return;
+        }
+
+        RenderOptions options = parsedOptions.options();
+
+        ioExecutor.execute(() ->
+                applyPlayerImageSourceOffThread(screen, targetPlayer, playerArg, fileArg, options, actor.reply()));
+    }
+
+    private void applyPlayerImageSourceOffThread(
+            Screen screen, UUID targetPlayer, String playerArg, String fileArg, RenderOptions options, Reply reply) {
+        Messages messages = messagesSupplier.get();
+
+        try {
+            Path confined = MediaPaths.confine(mediaRoot, fileArg);
+            screen.setSource(targetPlayer, ContentSource.image(confined, options));
+            reply.send(messages.playerSourceSetImage(screen.id(), playerArg, fileArg));
+        } catch (SourceRefusedException refused) {
+            logger.log(
+                    System.Logger.Level.DEBUG,
+                    "Refused per-player image path for screen {0}: {1}",
+                    LogSanitizer.sanitizeForLog(screen.id()),
+                    LogSanitizer.sanitizeForLog(fileArg));
+            reply.send(messages.sourceFileRefused(refusalReason(refused)));
+        } catch (RuntimeException failure) {
+            logger.log(
+                    System.Logger.Level.WARNING,
+                    "Failed to apply per-player image source for screen " + LogSanitizer.sanitizeForLog(screen.id()),
+                    failure);
+            reply.send(messages.commandError("could not set per-player image source"));
+        }
+    }
+
     private void handleReload(CommandActor actor, Messages messages) {
         if (!actor.hasPermission(PERM_RELOAD)) {
             actor.reply().send(messages.noPermission(PERM_RELOAD));
@@ -449,6 +570,29 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         return List.of();
     }
 
+    private List<String> completePlayer(String[] args) {
+        if (args.length == 2) {
+            return filterPrefix(screenIds(), args[1]);
+        }
+        if (args.length == 3) {
+            return filterPrefix(onlinePlayerNames.get(), args[2]);
+        }
+        if (args.length == 4) {
+            return filterPrefix(PLAYER_ACTIONS, args[3]);
+        }
+        if (args.length == 5 && "set".equalsIgnoreCase(args[3])) {
+            return filterPrefix(List.of("image"), args[4]);
+        }
+        if (args.length == 6 && "set".equalsIgnoreCase(args[3]) && "image".equalsIgnoreCase(args[4])) {
+            return filterPrefix(mediaIndex.entries(), args[5]);
+        }
+        if (args.length >= 7 && "set".equalsIgnoreCase(args[3]) && "image".equalsIgnoreCase(args[4])) {
+            return filterPrefix(OPTION_SUGGESTIONS, args[args.length - 1]);
+        }
+
+        return List.of();
+    }
+
     private List<String> screenIds() {
         List<String> ids = new ArrayList<>();
 
@@ -465,6 +609,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
             case "remove" -> PERM_REMOVE;
             case "list" -> PERM_LIST;
             case "source" -> PERM_SOURCE;
+            case "player" -> PERM_PLAYER;
             case "reload" -> PERM_RELOAD;
             default -> "";
         };

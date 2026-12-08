@@ -100,6 +100,28 @@ public final class ImageResolver implements SourceResolver {
         this.mediaExecutor = this.managedMediaExecutor;
     }
 
+    /**
+     * Creates a production {@code ImageResolver} reusing an external virtual-thread I/O executor while managing the
+     * single bounded media CPU pool (P7, P8, P18).
+     *
+     * @param settings validated media settings
+     * @param ioExecutor shared virtual-thread I/O executor owned by the caller
+     * @param ticker monotonic time source used for shutdown deadlines
+     * @param logger injected logger
+     */
+    public ImageResolver(MediaSettings settings, Executor ioExecutor, Ticker ticker, System.Logger logger) {
+        this.settings = Objects.requireNonNull(settings, "settings");
+        this.ticker = Objects.requireNonNull(ticker, "ticker");
+        this.logger = Objects.requireNonNull(logger, "logger");
+        this.fileReader = new BoundedFileReader();
+        this.converter = new ImageConverter(new ImageDecoder(settings.maxImagePixels(), decodeSemaphore(settings)));
+        this.cache = new FrameCache(settings.maxCacheBytes());
+        this.managedIoExecutor = null;
+        this.managedMediaExecutor = createMediaPool(settings.mediaThreads(), logger);
+        this.ioExecutor = Objects.requireNonNull(ioExecutor, "ioExecutor");
+        this.mediaExecutor = this.managedMediaExecutor;
+    }
+
     ImageResolver(
             MediaSettings settings, Ticker ticker, System.Logger logger, Executor ioExecutor, Executor mediaExecutor) {
         this.settings = Objects.requireNonNull(settings, "settings");
@@ -112,6 +134,16 @@ public final class ImageResolver implements SourceResolver {
         this.managedMediaExecutor = null;
         this.ioExecutor = Objects.requireNonNull(ioExecutor, "ioExecutor");
         this.mediaExecutor = Objects.requireNonNull(mediaExecutor, "mediaExecutor");
+    }
+
+    /**
+     * Returns the bounded media CPU executor owned by this resolver so other resolvers can share it without creating a
+     * second pool (P7, P8, P18).
+     *
+     * @return the bounded media executor
+     */
+    public Executor mediaExecutor() {
+        return mediaExecutor;
     }
 
     @Override

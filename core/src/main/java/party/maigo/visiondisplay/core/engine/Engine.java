@@ -863,6 +863,8 @@ public final class Engine {
                     logger,
                     broadcastExecutor);
 
+            long initialGeneration = candidate.generation();
+
             boolean inserted;
             if (existing == null) {
                 inserted = screen.groups.putIfAbsent(resolved, candidate) == null;
@@ -872,8 +874,7 @@ public final class Engine {
 
             if (inserted) {
                 wakeClock();
-                return new GroupResolution(
-                        candidate, resolveIntoGroup(screen, candidate, resolved, candidate.generation()));
+                return new GroupResolution(candidate, resolveIntoGroup(screen, candidate, resolved, initialGeneration));
             }
 
             canvasMemoryBytes.addAndGet(-requiredBytes);

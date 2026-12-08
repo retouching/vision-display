@@ -19,6 +19,14 @@ files. A screen is a wall of maps in packet-only item frames; no real entities o
    The plugin loads and converts the image off the server thread and displays it on the screen.
 5. Run `/vd list` to confirm the screen and its active source appear in the list.
 
+## Setting a per-player image override
+
+1. Place the player-specific image inside `plugins/VisionDisplay/media/`, for example `vip.png`.
+2. Run `/vd player hall Steve set image vip.png fit=fill dither=bayer`.
+   Steve receives `vip.png` on screen `hall` while other viewers keep seeing the global source.
+3. Run `/vd player hall Steve clear` to remove the override and return Steve to the global source.
+   Per-player overrides are runtime-only and are not saved to `screens.yml`.
+
 ## Reloading configuration and messages
 
 1. Edit `plugins/VisionDisplay/config.yml` or `plugins/VisionDisplay/messages.yml`.
@@ -35,6 +43,8 @@ files. A screen is a wall of maps in packet-only item frames; no real entities o
 | `/vd remove <id>` | `visiondisplay.command.remove` | Any | Removes the screen, destroys its packet item frames and deletes it from `screens.yml`. |
 | `/vd list` | `visiondisplay.command.list` | Any | Lists all registered screens with their size, world and current source. |
 | `/vd source <id> image <file> [options]` | `visiondisplay.command.source` | Any | Sets a global image source from `plugins/VisionDisplay/media/`. |
+| `/vd player <id> <player> set image <file> [options]` | `visiondisplay.command.player` | Any | Sets a runtime per-player image override (accepts an online player name or a UUID). |
+| `/vd player <id> <player> clear` | `visiondisplay.command.player` | Any | Clears the per-player override and returns the player to the global source. |
 | `/vd reload` | `visiondisplay.command.reload` | Any | Validates and reloads `config.yml` and `messages.yml` together. |
 
 The permission `visiondisplay.admin` grants all subcommand permissions and defaults to operators.
@@ -43,7 +53,7 @@ The permission `visiondisplay.admin` grants all subcommand permissions and defau
 
 - Screen identifiers contain 1 to 32 characters from `[A-Za-z0-9_-]`. Lookups ignore case; display keeps the original
   casing.
-- Optional render arguments for `/vd source <id> image <file>`:
+- Optional render arguments for `/vd source <id> image <file>` and `/vd player <id> <player> set image <file>`:
   - `fit=fit|fill|stretch` (default `fit`): scales uniformly with transparent bands (`fit`), scales uniformly and
     crops around the centre (`fill`), or stretches to the exact dimensions (`stretch`).
   - `dither=none|bayer|blue_noise|floyd_steinberg` (default `bayer`): selects the dithering algorithm used during map
@@ -60,4 +70,5 @@ The permission `visiondisplay.admin` grants all subcommand permissions and defau
 | `Invalid size: expected <columns>x<rows> within <max>.` | The size syntax is wrong or exceeds `limits.max-screen-size`. | Use `<columns>x<rows>` within the configured limit. |
 | `Look at a block face within 10 blocks to place a screen.` | No solid block face was hit within 10 blocks of the player. | Move closer to the wall and aim directly at a block face. |
 | `Image file refused: <reason>` | The file path is missing, points outside `media/`, uses `..` or follows a symbolic link outside `media/`. | Place the file inside `plugins/VisionDisplay/media/` and pass a relative path. |
+| `Player <player> not found.` | The player name does not match an online player and is not a valid UUID. | Pass an online player's exact name or a UUID. |
 | `Reload refused; previous configuration and messages kept:` | `config.yml` or `messages.yml` failed validation. | Correct each reported key and run `/vd reload` again. |

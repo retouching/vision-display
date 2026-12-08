@@ -189,6 +189,122 @@ final class EngineTest {
     }
 
     @Test
+    void deliversDistinctPixelContentToTwoViewersAndRestoresGlobalContentOnClear() {
+        var ticker = new ManualTicker();
+        var transport = new FakeTransport();
+        var listener = new RecordingEngineListener();
+        Engine engine = directEngine(EngineSettings.defaults(), transport, ticker, listener);
+        var resolveCount = new AtomicInteger();
+
+        engine.resolvers().register(new SourceResolver() {
+            @Override
+            public boolean supports(ContentSource source) {
+                return source instanceof ImageSource;
+            }
+
+            @Override
+            public CompletableFuture<FrameProvider> resolve(ContentSource source, SourceContext context) {
+                resolveCount.incrementAndGet();
+                ImageSource image = (ImageSource) source;
+                byte color = image.file().toString().contains("personal") ? COLOR_B : COLOR_A;
+                return CompletableFuture.completedFuture(staticProvider(color, new AtomicInteger()));
+            }
+        });
+
+        engine.createScreen(
+                "owner",
+                ScreenSpec.builder("main", geometry(1, 1))
+                        .initialSource(ContentSource.image(Path.of("global.png")))
+                        .build(),
+                100);
+
+        engine.onPlayerSample(new PlayerSnapshot(PLAYER_A, WORLD, 0.5, 64.5, 10.5));
+        engine.onPlayerSample(new PlayerSnapshot(PLAYER_B, WORLD, 1.5, 64.5, 10.5));
+
+        assertThat(transport.sentPatchesFor(PLAYER_A))
+                .isNotEmpty()
+                .allSatisfy(patch -> assertThat(patch.indices()).containsOnly(COLOR_A));
+        assertThat(transport.sentPatchesFor(PLAYER_B))
+                .isNotEmpty()
+                .allSatisfy(patch -> assertThat(patch.indices()).containsOnly(COLOR_A));
+
+        transport.clearSent();
+        ticker.advance(Duration.ofMillis(100));
+        assertThat(engine.setPlayerSource("main", PLAYER_B, ContentSource.image(Path.of("personal.png"))))
+                .isCompleted();
+
+        assertThat(resolveCount.get()).isEqualTo(2);
+        assertThat(transport.sentPatchesFor(PLAYER_A)).isEmpty();
+        assertThat(transport.sentPatchesFor(PLAYER_B))
+                .isNotEmpty()
+                .allSatisfy(patch -> assertThat(patch.indices()).containsOnly(COLOR_B));
+        assertThat(transport.spawnedFor(PLAYER_B)).hasSize(1);
+        assertThat(transport.destroyedFor(PLAYER_B)).isEmpty();
+
+        transport.clearSent();
+        ticker.advance(Duration.ofMillis(100));
+        engine.clearPlayerSource("main", PLAYER_B);
+
+        assertThat(transport.sentPatchesFor(PLAYER_B))
+                .isNotEmpty()
+                .allSatisfy(patch -> assertThat(patch.indices()).containsOnly(COLOR_A));
+        assertThat(transport.spawnedFor(PLAYER_B)).hasSize(1);
+        assertThat(transport.destroyedFor(PLAYER_B)).isEmpty();
+    }
+
+    @Test
+    void defersPerPlayerResolutionWhileOfflineAndPreservesOverrideAcrossQuit() {
+        var ticker = new ManualTicker();
+        var transport = new FakeTransport();
+        var listener = new RecordingEngineListener();
+        Engine engine = directEngine(EngineSettings.defaults(), transport, ticker, listener);
+        var resolveCount = new AtomicInteger();
+
+        engine.resolvers().register(new SourceResolver() {
+            @Override
+            public boolean supports(ContentSource source) {
+                return source instanceof ImageSource;
+            }
+
+            @Override
+            public CompletableFuture<FrameProvider> resolve(ContentSource source, SourceContext context) {
+                resolveCount.incrementAndGet();
+                ImageSource image = (ImageSource) source;
+                byte color = image.file().toString().contains("vip") ? COLOR_B : COLOR_A;
+                return CompletableFuture.completedFuture(staticProvider(color, new AtomicInteger()));
+            }
+        });
+
+        engine.createScreen(
+                "owner",
+                ScreenSpec.builder("main", geometry(1, 1))
+                        .initialSource(ContentSource.image(Path.of("global.png")))
+                        .build(),
+                100);
+        assertThat(resolveCount.get()).isEqualTo(1);
+
+        assertThat(engine.setPlayerSource("main", PLAYER_A, ContentSource.image(Path.of("vip.png"))))
+                .isCompleted();
+        assertThat(resolveCount.get()).isEqualTo(1);
+        assertThat(engine.stats("main").contentGroups()).isEqualTo(1);
+
+        engine.onPlayerSample(new PlayerSnapshot(PLAYER_A, WORLD, 0.5, 64.5, 10.5));
+        assertThat(resolveCount.get()).isEqualTo(2);
+        assertThat(transport.sentPatchesFor(PLAYER_A))
+                .isNotEmpty()
+                .allSatisfy(patch -> assertThat(patch.indices()).containsOnly(COLOR_B));
+
+        engine.onPlayerQuit(PLAYER_A);
+        transport.clearSent();
+        ticker.advance(Duration.ofMillis(100));
+
+        engine.onPlayerSample(new PlayerSnapshot(PLAYER_A, WORLD, 0.5, 64.5, 10.5));
+        assertThat(transport.sentPatchesFor(PLAYER_A))
+                .isNotEmpty()
+                .allSatisfy(patch -> assertThat(patch.indices()).containsOnly(COLOR_B));
+    }
+
+    @Test
     void destroysEmptyGroupAfterGraceDelay() {
         var ticker = new ManualTicker();
         var transport = new FakeTransport();

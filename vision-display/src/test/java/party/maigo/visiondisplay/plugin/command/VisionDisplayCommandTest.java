@@ -63,6 +63,7 @@ final class VisionDisplayCommandTest {
         "remove, visiondisplay.command.remove",
         "list, visiondisplay.command.list",
         "source, visiondisplay.command.source",
+        "player, visiondisplay.command.player",
         "reload, visiondisplay.command.reload"
     })
     void refusesEverySubcommandWithoutPermissionAndHidesTabCompletions(
@@ -161,8 +162,106 @@ final class VisionDisplayCommandTest {
         assertThat(harness.reloaded.get()).isTrue();
     }
 
+    @Test
+    void setsAndClearsPerPlayerImageSourceWithoutPersistingToStorage(@TempDir Path tempDir) throws IOException {
+        var harness = new CommandHarness(tempDir);
+        Path mediaRoot = Files.createDirectory(tempDir.resolve("media"));
+        Path globalImg = Files.writeString(mediaRoot.resolve("global.png"), "png");
+        Path vipImg = Files.writeString(mediaRoot.resolve("vip.png"), "png");
+        UUID aliceId = UUID.fromString("00000000-0000-0000-0000-0000000000aa");
+        harness.players.put("Alice", aliceId);
+
+        List<String> sent = new ArrayList<>();
+        var placement = new TargetPlacement(UUID.randomUUID(), "world", 10, 70, -5, ScreenFacing.NORTH);
+        var actor = CommandActor.player(
+                UUID.randomUUID(),
+                Set.of("visiondisplay.admin")::contains,
+                () -> Optional.of(placement),
+                new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {"create", "hall", "4x3"});
+        harness.command.execute(actor, new String[] {"source", "hall", "image", "global.png"});
+        harness.command.execute(
+                actor, new String[] {"player", "hall", "Alice", "set", "image", "vip.png", "fit=fill", "dither=none"});
+
+        Screen screen = harness.service.screen("hall").orElseThrow();
+        assertThat(screen.source()).isPresent();
+        assertThat(((ImageSource) screen.source().orElseThrow()).file()).isEqualTo(globalImg.toRealPath());
+        assertThat(screen.source(aliceId)).isPresent();
+        assertThat(((ImageSource) screen.source(aliceId).orElseThrow()).file()).isEqualTo(vipImg.toRealPath());
+        assertThat(sent).anyMatch(line -> line.contains("Alice") && line.contains("vip.png"));
+
+        String screensYaml = Files.readString(tempDir.resolve("screens.yml"));
+        assertThat(screensYaml).doesNotContain("vip.png");
+        assertThat(screensYaml).doesNotContain("Alice");
+
+        sent.clear();
+        harness.command.execute(actor, new String[] {"player", "hall", "Alice", "clear"});
+
+        assertThat(((ImageSource) screen.source(aliceId).orElseThrow()).file()).isEqualTo(globalImg.toRealPath());
+        assertThat(sent).anyMatch(line -> line.contains("cleared") && line.contains("Alice"));
+    }
+
+    @Test
+    void refusesUnknownPlayerAndPathTraversalOnPlayerSubcommand(@TempDir Path tempDir) throws IOException {
+        var harness = new CommandHarness(tempDir);
+        Files.createDirectory(tempDir.resolve("media"));
+        UUID aliceId = UUID.fromString("00000000-0000-0000-0000-0000000000aa");
+        harness.players.put("Alice", aliceId);
+
+        List<String> sent = new ArrayList<>();
+        var placement = new TargetPlacement(UUID.randomUUID(), "world", 0, 64, 0, ScreenFacing.SOUTH);
+        var actor = CommandActor.player(
+                UUID.randomUUID(),
+                Set.of("visiondisplay.admin")::contains,
+                () -> Optional.of(placement),
+                new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {"create", "hall", "2x2"});
+
+        sent.clear();
+        harness.command.execute(actor, new String[] {"player", "hall", "Ghost", "set", "image", "a.png"});
+        assertThat(sent).anyMatch(line -> line.contains("Player Ghost not found"));
+
+        sent.clear();
+        harness.command.execute(actor, new String[] {"player", "hall", "Alice", "set", "image", "../secret.png"});
+        assertThat(sent).anyMatch(line -> line.contains("refused"));
+        assertThat(sent).noneMatch(line -> line.contains(tempDir.toString()));
+        assertThat(harness.service.screen("hall").orElseThrow().source(aliceId)).isEmpty();
+    }
+
+    @Test
+    void completesPlayerSubcommandArguments(@TempDir Path tempDir) {
+        var harness = new CommandHarness(tempDir);
+        UUID aliceId = UUID.fromString("00000000-0000-0000-0000-0000000000aa");
+        harness.players.put("Alice", aliceId);
+        var placement = new TargetPlacement(UUID.randomUUID(), "world", 0, 64, 0, ScreenFacing.SOUTH);
+        var actor = CommandActor.player(
+                UUID.randomUUID(),
+                Set.of("visiondisplay.admin")::contains,
+                () -> Optional.of(placement),
+                new Reply(ignored -> {}));
+        harness.command.execute(actor, new String[] {"create", "hall", "2x2"});
+
+        Set<String> perms = Set.of("visiondisplay.command.player");
+        assertThat(harness.command.tabComplete(perms::contains, new String[] {"pl"}))
+                .containsExactly("player");
+        assertThat(harness.command.tabComplete(perms::contains, new String[] {"player", "h"}))
+                .containsExactly("hall");
+        assertThat(harness.command.tabComplete(perms::contains, new String[] {"player", "hall", "al"}))
+                .containsExactly("Alice");
+        assertThat(harness.command.tabComplete(perms::contains, new String[] {"player", "hall", "Alice", ""}))
+                .containsExactly("set", "clear");
+        assertThat(harness.command.tabComplete(perms::contains, new String[] {"player", "hall", "Alice", "set", ""}))
+                .containsExactly("image");
+        assertThat(harness.command.tabComplete(
+                        perms::contains, new String[] {"player", "hall", "Alice", "set", "image", "a.png", "fit="}))
+                .contains("fit=fit", "fit=fill", "fit=stretch");
+    }
+
     private static final class CommandHarness {
         private final FakeScreenService service = new FakeScreenService();
+        private final Map<String, UUID> players = new LinkedHashMap<>();
         private final AtomicBoolean reloaded = new AtomicBoolean();
         private final VisionDisplayCommand command;
 
@@ -185,6 +284,8 @@ final class VisionDisplayCommandTest {
                         reloaded.set(true);
                         reply.send(messages.reloadSuccess());
                     },
+                    name -> Optional.ofNullable(players.get(name)),
+                    () -> List.copyOf(players.keySet()),
                     logger);
         }
     }
@@ -228,6 +329,7 @@ final class VisionDisplayCommandTest {
         private final String id;
         private final ScreenGeometry geometry;
         private final Runnable onRemove;
+        private final Map<UUID, ContentSource> playerSources = new LinkedHashMap<>();
         private @Nullable ContentSource source;
 
         private FakeScreen(String id, ScreenGeometry geometry, Runnable onRemove) {
@@ -257,10 +359,14 @@ final class VisionDisplayCommandTest {
         }
 
         @Override
-        public void setSource(UUID player, ContentSource source) {}
+        public void setSource(UUID player, ContentSource source) {
+            playerSources.put(player, source);
+        }
 
         @Override
-        public void clearSource(UUID player) {}
+        public void clearSource(UUID player) {
+            playerSources.remove(player);
+        }
 
         @Override
         public Optional<ContentSource> source() {
@@ -269,7 +375,8 @@ final class VisionDisplayCommandTest {
 
         @Override
         public Optional<ContentSource> source(UUID player) {
-            return source();
+            ContentSource override = playerSources.get(player);
+            return override != null ? Optional.of(override) : source();
         }
 
         @Override

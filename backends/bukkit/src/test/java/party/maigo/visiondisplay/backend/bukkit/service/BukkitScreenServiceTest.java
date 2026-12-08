@@ -309,6 +309,34 @@ final class BukkitScreenServiceTest {
         assertThat(service.screens().stream().map(Screen::id)).containsExactly("b1");
     }
 
+    @Test
+    void cancelsPerPlayerSetSourceWhenListenerCancelsSourceChangeEvent() {
+        var seenChange = new AtomicReference<ScreenSourceChangeEvent>();
+        var service = createService(
+                event -> {
+                    if (event instanceof ScreenSourceChangeEvent change
+                            && change.player().isPresent()) {
+                        seenChange.set(change);
+                        change.setCancelled(true);
+                    }
+                },
+                count -> new int[] {700});
+        Plugin owner = TestPlugins.enabled("DemoPlugin");
+        var spec = ScreenSpec.builder("Lobby", new ScreenGeometry(WORLD_ID, 0, 64, 0, ScreenFacing.SOUTH, 1, 1))
+                .build();
+        Screen screen = service.create(owner, spec);
+        ContentSource global = ContentSource.image(Path.of("global.png"), RenderOptions.defaults());
+        ContentSource personal = ContentSource.image(Path.of("personal.png"), RenderOptions.defaults());
+
+        screen.setSource(global);
+        screen.setSource(PLAYER_ID, personal);
+
+        assertThat(seenChange.get()).isNotNull();
+        assertThat(seenChange.get().player()).contains(PLAYER_ID);
+        assertThat(seenChange.get().source()).contains(personal);
+        assertThat(screen.source(PLAYER_ID)).contains(global);
+    }
+
     private BukkitScreenService createService(
             Consumer<Event> eventConsumer, java.util.function.IntFunction<int[]> entityIdAllocator) {
         var scheduler = new FakeTaskScheduler();

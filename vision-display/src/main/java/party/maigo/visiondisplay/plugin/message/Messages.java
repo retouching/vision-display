@@ -168,6 +168,21 @@ public final class Messages {
         return prefixed("source-unsupported-type", Map.of("type", type));
     }
 
+    /** Formats the unknown-player message. */
+    public String playerNotFound(String player) {
+        return prefixed("player-not-found", Map.of("player", player));
+    }
+
+    /** Formats the per-player image-source confirmation message. */
+    public String playerSourceSetImage(String id, String player, String file) {
+        return prefixed("player-source-set-image", Map.of("id", id, "player", player, "file", file));
+    }
+
+    /** Formats the per-player source-cleared confirmation message. */
+    public String playerSourceCleared(String id, String player) {
+        return prefixed("player-source-cleared", Map.of("id", id, "player", player));
+    }
+
     /** Formats the reload-started message. */
     public String reloadStarted() {
         return prefixed("reload-started", Map.of());

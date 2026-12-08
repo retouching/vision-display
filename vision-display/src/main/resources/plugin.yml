@@ -10,7 +10,7 @@ commands:
     description: Manage Vision Display screens
     aliases:
       - vd
-    usage: /vd <create|remove|list|source|reload>
+    usage: /vd <create|remove|list|source|player|reload>
 permissions:
   visiondisplay.admin:
     description: Grants access to all Vision Display commands
@@ -20,6 +20,7 @@ permissions:
       visiondisplay.command.remove: true
       visiondisplay.command.list: true
       visiondisplay.command.source: true
+      visiondisplay.command.player: true
       visiondisplay.command.reload: true
   visiondisplay.command.create:
     description: Create a Vision Display screen
@@ -32,6 +33,9 @@ permissions:
     default: op
   visiondisplay.command.source:
     description: Set the content source of a Vision Display screen
+    default: op
+  visiondisplay.command.player:
+    description: Set or clear a per-player content source on a Vision Display screen
     default: op
   visiondisplay.command.reload:
     description: Reload Vision Display configuration and messages

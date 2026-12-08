@@ -21,10 +21,13 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -32,6 +35,7 @@ import java.util.function.LongConsumer;
 import java.util.function.Supplier;
 import org.bukkit.World;
 import org.bukkit.command.PluginCommand;
+import org.bukkit.entity.Player;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -40,6 +44,7 @@ import party.maigo.visiondisplay.backend.bukkit.bootstrap.BukkitBootstrap;
 import party.maigo.visiondisplay.backend.bukkit.bootstrap.BukkitEngine;
 import party.maigo.visiondisplay.core.engine.Engine;
 import party.maigo.visiondisplay.core.schedule.Ticker;
+import party.maigo.visiondisplay.media.custom.CustomSourceResolver;
 import party.maigo.visiondisplay.media.file.ImageResolver;
 import party.maigo.visiondisplay.plugin.command.VisionDisplayCommand;
 import party.maigo.visiondisplay.plugin.message.Messages;
@@ -88,9 +93,13 @@ final class StartedPlugin {
             BukkitEngine engine = BukkitBootstrap.start(plugin, initialSettings.engine(), logger);
             stops.addFirst(engine::stop);
 
-            var imageResolver = new ImageResolver(initialSettings.media(), ticker, logger);
+            var imageResolver = new ImageResolver(initialSettings.media(), engine.ioExecutor(), ticker, logger);
             engine.resolvers().register(imageResolver);
             stops.addFirst(imageResolver::stop);
+
+            var customResolver = new CustomSourceResolver(engine.ioExecutor(), imageResolver.mediaExecutor(), logger);
+            engine.resolvers().register(customResolver);
+            stops.addFirst(ignored -> customResolver.stop());
 
             ScreenService service = engine.service();
             plugin.getServer()
@@ -128,6 +137,8 @@ final class StartedPlugin {
                             engine.ioExecutor(),
                             reply,
                             logger),
+                    name -> resolvePlayer(plugin, name),
+                    () -> onlinePlayerNames(plugin),
                     logger);
 
             PluginCommand pluginCommand = plugin.getCommand("visiondisplay");
@@ -229,6 +240,26 @@ final class StartedPlugin {
                 reply.send(messagesRef.get().commandError("could not reload configuration"));
             }
         });
+    }
+
+    private static Optional<UUID> resolvePlayer(JavaPlugin plugin, String nameOrUuid) {
+        try {
+            return Optional.of(UUID.fromString(nameOrUuid));
+        } catch (IllegalArgumentException ignored) {
+            Player online = plugin.getServer().getPlayerExact(nameOrUuid);
+            return online != null ? Optional.of(online.getUniqueId()) : Optional.empty();
+        }
+    }
+
+    private static List<String> onlinePlayerNames(JavaPlugin plugin) {
+        Collection<? extends Player> online = plugin.getServer().getOnlinePlayers();
+        List<String> names = new ArrayList<>(online.size());
+
+        for (Player player : online) {
+            names.add(player.getName());
+        }
+
+        return List.copyOf(names);
     }
 
     private static void ensureDefaultFiles(Path dataFolder) {

@@ -18,6 +18,7 @@ package party.maigo.visiondisplay.backend.bukkit.event;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.ResourceBundle;
 import java.util.UUID;
@@ -26,11 +27,19 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import org.bukkit.event.Event;
 import org.junit.jupiter.api.Test;
 import party.maigo.visiondisplay.api.ScreenFacing;
 import party.maigo.visiondisplay.api.ScreenGeometry;
+import party.maigo.visiondisplay.api.event.PlaybackEndEvent;
 import party.maigo.visiondisplay.api.event.ScreenCreateEvent;
+import party.maigo.visiondisplay.api.event.ScreenRemoveEvent;
+import party.maigo.visiondisplay.api.event.ScreenSourceChangeEvent;
+import party.maigo.visiondisplay.api.event.ScreenSourceErrorEvent;
 import party.maigo.visiondisplay.api.event.ScreenViewerEnterEvent;
+import party.maigo.visiondisplay.api.event.ScreenViewerLeaveEvent;
+import party.maigo.visiondisplay.api.exception.SourceLoadException;
+import party.maigo.visiondisplay.api.source.ContentSource;
 import party.maigo.visiondisplay.core.schedule.ManualTicker;
 
 final class BukkitEventsTest {
@@ -160,6 +169,106 @@ final class BukkitEventsTest {
         boolean allowed = events.fireCreate("lobby", new ScreenGeometry(WORLD_ID, 0, 64, 0, ScreenFacing.SOUTH, 1, 1));
 
         assertThat(allowed).isFalse();
+    }
+
+    @Test
+    void dispatchesAllFiveNonCancellableEventsInOrderOnDedicatedThread() throws InterruptedException {
+        var received = new CopyOnWriteArrayList<Event>();
+        var done = new CountDownLatch(5);
+        var logger = new RecordingLogger();
+        UUID player = UUID.randomUUID();
+
+        var events = new BukkitEvents(
+                event -> {
+                    received.add(event);
+                    done.countDown();
+                },
+                () -> false,
+                ignored -> true,
+                BukkitEvents.EVENT_QUEUE,
+                System::nanoTime,
+                logger);
+        events.start();
+
+        try {
+            events.onViewerEnter("main", player);
+            events.onViewerLeave("main", player);
+            events.onSourceError("main", ContentSource.image(Path.of("a.png")), new SourceLoadException("bad"));
+            events.onPlaybackEnd("main");
+            events.fireRemove("main");
+
+            assertThat(done.await(2, TimeUnit.SECONDS)).isTrue();
+            assertThat(received)
+                    .hasSize(5)
+                    .allSatisfy(event -> assertThat(event.isAsynchronous()).isTrue());
+            assertThat(received.get(0)).isInstanceOf(ScreenViewerEnterEvent.class);
+            assertThat(received.get(1)).isInstanceOf(ScreenViewerLeaveEvent.class);
+            assertThat(received.get(2)).isInstanceOf(ScreenSourceErrorEvent.class);
+            assertThat(received.get(3)).isInstanceOf(PlaybackEndEvent.class);
+            assertThat(received.get(4)).isInstanceOf(ScreenRemoveEvent.class);
+        } finally {
+            events.stop(System.nanoTime() + TimeUnit.SECONDS.toNanos(2));
+        }
+    }
+
+    @Test
+    void firesCancellableSourceChangeEventWithAsyncFlagMatchingCallingThread() {
+        var seen = new AtomicReference<ScreenSourceChangeEvent>();
+        UUID player = UUID.randomUUID();
+        ContentSource source = ContentSource.image(Path.of("a.png"));
+
+        var events = new BukkitEvents(
+                event -> {
+                    if (event instanceof ScreenSourceChangeEvent change) {
+                        seen.set(change);
+                        change.setCancelled(true);
+                    }
+                },
+                () -> false,
+                ignored -> true,
+                16,
+                new ManualTicker(),
+                new RecordingLogger());
+
+        boolean allowed = events.fireSourceChange("lobby", player, source);
+
+        assertThat(allowed).isFalse();
+        assertThat(seen.get()).isNotNull();
+        assertThat(seen.get().isAsynchronous()).isTrue();
+        assertThat(seen.get().player()).contains(player);
+        assertThat(seen.get().source()).contains(source);
+    }
+
+    @Test
+    void isolatesThrowingListenerWithoutStoppingEventThread() throws InterruptedException {
+        var secondDelivered = new CountDownLatch(1);
+        var logger = new RecordingLogger();
+
+        var events = new BukkitEvents(
+                event -> {
+                    if (event instanceof ScreenViewerEnterEvent enter && "boom".equals(enter.screenId())) {
+                        throw new IllegalStateException("listener bug");
+                    }
+                    if (event instanceof ScreenRemoveEvent remove && "after".equals(remove.screenId())) {
+                        secondDelivered.countDown();
+                    }
+                },
+                () -> false,
+                ignored -> true,
+                16,
+                System::nanoTime,
+                logger);
+        events.start();
+
+        try {
+            events.onViewerEnter("boom", UUID.randomUUID());
+            events.fireRemove("after");
+
+            assertThat(secondDelivered.await(2, TimeUnit.SECONDS)).isTrue();
+            assertThat(logger.warningCount()).isEqualTo(1);
+        } finally {
+            events.stop(System.nanoTime() + TimeUnit.SECONDS.toNanos(2));
+        }
     }
 
     private static final class RecordingLogger implements System.Logger {

@@ -16,8 +16,12 @@
 
 package party.maigo.visiondisplay.api.snippets;
 
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.UUID;
 import org.bukkit.plugin.Plugin;
 import party.maigo.visiondisplay.api.Screen;
@@ -26,7 +30,10 @@ import party.maigo.visiondisplay.api.ScreenGeometry;
 import party.maigo.visiondisplay.api.ScreenService;
 import party.maigo.visiondisplay.api.ScreenSpec;
 import party.maigo.visiondisplay.api.VisionDisplay;
+import party.maigo.visiondisplay.api.palette.MapPalette;
 import party.maigo.visiondisplay.api.source.ContentSource;
+import party.maigo.visiondisplay.api.source.DitherMode;
+import party.maigo.visiondisplay.api.source.FitMode;
 import party.maigo.visiondisplay.api.source.RenderOptions;
 import party.maigo.visiondisplay.api.source.UrlTemplate;
 
@@ -45,11 +52,54 @@ final class ApiSnippets {
         return screen;
     }
 
+    static void globalImageSource(Screen screen) {
+        // @start region="global-image-source"
+        RenderOptions options = RenderOptions.builder()
+                .fitMode(FitMode.FILL)
+                .ditherMode(DitherMode.BAYER)
+                .alphaThreshold(128)
+                .build();
+        screen.setSource(ContentSource.image(Path.of("plugins/MyPlugin/map.png"), options));
+        // @end
+    }
+
     static void perPlayerSource(Screen screen, UUID playerId) {
         // @start region="per-player-source"
         var avatarUrl = UrlTemplate.parse("https://cdn.example.com/avatars/{uuid}.png");
         ContentSource personal = ContentSource.url(avatarUrl, Duration.ofMinutes(5), RenderOptions.defaults());
         screen.setSource(playerId, personal);
+        // @end
+    }
+
+    static void clearPerPlayerSource(Screen screen, UUID playerId) {
+        // @start region="clear-per-player-source"
+        screen.clearSource(playerId);
+        // @end
+    }
+
+    static void customBufferedImageSource(Screen screen) {
+        // @start region="custom-buffered-image"
+        ContentSource custom = ContentSource.custom(sink -> {
+            var frame = new BufferedImage(sink.width(), sink.height(), BufferedImage.TYPE_INT_ARGB);
+            Graphics2D graphics = frame.createGraphics();
+            graphics.setColor(Color.DARK_GRAY);
+            graphics.fillRect(0, 0, frame.getWidth(), frame.getHeight());
+            graphics.dispose();
+            sink.submit(frame);
+        });
+        screen.setSource(custom);
+        // @end
+    }
+
+    static void customIndexedSource(Screen screen, MapPalette palette) {
+        // @start region="custom-indexed-frame"
+        byte fillIndex = palette.nearest(0xFF3366CC);
+        ContentSource custom = ContentSource.custom(sink -> {
+            byte[] pixels = new byte[sink.width() * sink.height()];
+            Arrays.fill(pixels, fillIndex);
+            sink.submitIndexed(pixels);
+        });
+        screen.setSource(custom);
         // @end
     }
 }
