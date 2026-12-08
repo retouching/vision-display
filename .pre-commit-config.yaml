@@ -1,0 +1,71 @@
+default_install_hook_types:
+  - pre-commit
+  - commit-msg
+  - pre-push
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        stages: [pre-commit]
+      - id: end-of-file-fixer
+        stages: [pre-commit]
+
+  - repo: local
+    hooks:
+      - id: spotless-check
+        name: Spotless formatting and licence header check
+        entry: ./gradlew spotlessCheck
+        language: system
+        pass_filenames: false
+        stages: [pre-commit]
+
+      - id: no-first-second-person-pronouns
+        name: No first- or second-person pronouns in docs and AGENTS.md
+        entry: >-
+          bash -c '
+          status=0
+          for file in "$@"; do
+            cleaned=$(awk "
+              /^[[:space:]]*(\`\`\`|~~~)/ { in_fence = !in_fence; print \"\"; next }
+              in_fence { print \"\"; next }
+              { gsub(/\`[^\`]*\`/, \"\"); print }
+            " "$file")
+            m1=$(printf "%s\n" "$cleaned" | grep -n -i -w -E "you|your|yours|yourself|we|our|ours|us" || true)
+            m2=$(printf "%s\n" "$cleaned" | grep -n -E "(^|[^[:alnum:]_])I([^[:alnum:]_/]|$)" || true)
+            if [ -n "$m1" ] || [ -n "$m2" ]; then
+              printf "Pronoun match in %s:\n" "$file" >&2
+              [ -n "$m1" ] && printf "%s\n" "$m1" >&2
+              [ -n "$m2" ] && printf "%s\n" "$m2" >&2
+              status=1
+            fi
+          done
+          exit "$status"
+          ' --
+        language: system
+        files: ^(AGENTS\.md|docs/.*\.md)$
+        stages: [pre-commit]
+
+      - id: conventional-commits
+        name: Conventional Commits check
+        entry: >-
+          bash -c '
+          subject=$(head -n 1 "$1")
+          pattern="^(fixup! |squash! )?(feat|fix|refactor|test|docs|build|chore)(\([a-z0-9./-]+\))?!?: .+$"
+          if [[ ! "$subject" =~ $pattern ]]; then
+            printf "Invalid commit message: %s\n" "$subject" >&2
+            printf "Expected Conventional Commits format (or fixup!/squash! prefix).\n" >&2
+            exit 1
+          fi
+          ' --
+        language: system
+        stages: [commit-msg]
+
+      - id: gradle-check
+        name: Full Gradle check before push
+        entry: ./gradlew check
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]

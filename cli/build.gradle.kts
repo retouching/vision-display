@@ -6,4 +6,6 @@ plugins {
 dependencies {
     implementation(project(":media"))
     implementation(project(":core"))
+
+    testImplementation(testFixtures(project(":api")))
 }

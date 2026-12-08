@@ -8,4 +8,6 @@ dependencies {
     compileOnly(libs.spigot.api)
     compileOnly(libs.packetevents.spigot)
     compileOnly(libs.netty.transport)
+
+    testImplementation(testFixtures(project(":api")))
 }

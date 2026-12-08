@@ -4,4 +4,6 @@ plugins {
 
 dependencies {
     api(project(":core"))
+
+    testImplementation(testFixtures(project(":api")))
 }

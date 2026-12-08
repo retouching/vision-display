@@ -8,4 +8,6 @@ dependencies {
     implementation(project(":media"))
 
     compileOnly(libs.spigot.api)
+
+    testImplementation(testFixtures(project(":api")))
 }

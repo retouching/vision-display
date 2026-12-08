@@ -439,14 +439,14 @@ An interface exists for one of the four reasons of L12 ([AGENTS.md](../../AGENTS
 ## Assumptions checked
 
 Lot 1 checks four assumptions of the design and writes each answer in this table, with the version tested and the
-way it was checked. Until then the cells stay empty, and no page states one of these four points as a fact.
+way it was checked.
 
 | Question | Answer |
 |---|---|
-| Is the map palette the same on every version of the range, from 1.21 to the newest 26.x? | |
-| Does PacketEvents provide the map data, bundle, entity spawn and entity metadata packets on the whole range? | |
-| Are the metadata indices of the item frame stable over the range, or known for each version? | |
-| Does a pure-Java zstd library read checksummed frames as a stream, from Java 21 to the newest JVM, without `Unsafe` and without a JVM flag, and refuse a window over its bound before allocating? | |
+| Is the map palette the same on every version of the range, from 1.21 to the newest 26.x? | Yes. All 248 ARGB entries (indices 0–3 transparent; indices 4–247, 244 opaque colours = 61 base colours × 4 shades) match identically between `org.spigotmc:spigot-api:1.21-R0.1-20240807.214924-87` and `io.papermc.paper:paper-api:26.3.build.273-stable`, checked by dumping every `MapPalette` index from both jars (2026-12-08). |
+| Does PacketEvents provide the map data, bundle, entity spawn and entity metadata packets on the whole range? | Yes. `com.github.retrooper:packetevents-spigot:2.14.0` (`packetevents-api:2.14.0`) covers `ServerVersion` and `ClientVersion` from `V_1_21` through `V_26_3` and provides `WrapperPlayServerMapData`, `WrapperPlayServerBundle`, `WrapperPlayServerSpawnEntity`, `WrapperPlayServerEntityMetadata`, `WrapperPlayServerDestroyEntities`, `WrapperPlayServerRespawn` and `EntityTypes.GLOW_ITEM_FRAME`, checked with `javap` on `packetevents-api-2.14.0.jar` (2026-12-08). |
+| Are the metadata indices of the item frame stable over the range, or known for each version? | Known for each version, with one shift at `1.21.6`. `Entity` flags remain at index `0` (bit `0x20` = invisible) across `1.21`–`26.3`, and `GlowItemFrame` adds no fields beyond `ItemFrame`. From `1.21` to `1.21.5`: `Item` = `8`, `Rotation` = `9`. From `1.21.6` to `26.3`: `HangingEntity` inserts `Direction` at index `8`, so `Item` = `9`, `Rotation` = `10`. The `floorEntry` table of `backends/bukkit` (L16) holds `1.21` and `1.21.6`. Checked against Minecraft Wiki `Java_Edition_protocol/Entity_metadata` and ViaVersion `EntityPacketRewriter1_21` through `EntityPacketRewriter26_3` (2026-12-08). |
+| Does a pure-Java zstd library read checksummed frames as a stream, from Java 21 to the newest JVM, without `Unsafe` and without a JVM flag, and refuse a window over its bound before allocating? | Yes, with RFC 8878 frame-header pre-validation for the 8 MiB bound as S9 specifies. `org.replikativ:zstd-java:0.1.16` contains no `sun.misc.Unsafe`, no `jdk.internal`, no native code and needs no JVM flag (checked with `javap -c -p` across all classes). `ZstdJavaOutputStream` writes and `ZstdJavaInputStream` reads checksummed frames as a stream and rejects corrupted checksums on both JDK 21 and JDK 25 (`ZstdSupportTest`). Because `ZstdFrameDecompressor.readFrameHeader` allows windows up to `Integer.MAX_VALUE` and `ZstdJavaInputStream` exposes no window cap, the `.vf` reader validates the 2–14 byte RFC 8878 frame header against the 8 MiB bound before creating `ZstdJavaInputStream` (`ZstdSupportTest`, 2026-12-08). |
 
 A "no" changes the design: the agent that finds one stops and asks the owner.
 

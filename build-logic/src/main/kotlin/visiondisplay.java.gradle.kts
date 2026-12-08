@@ -117,6 +117,15 @@ spotless {
         trimTrailingWhitespace()
         endWithNewline()
     }
+
+    // Spotless JavaExtension excludes package-info.java from licenseHeader via unsupportedJvmFilesFilter().
+    format("packageInfo") {
+        target("src/**/package-info.java")
+        lineEndings = LineEnding.UNIX
+        licenseHeader(apacheLicenseHeader, "(package |/\\*\\*|@)")
+        trimTrailingWhitespace()
+        endWithNewline()
+    }
 }
 
 val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
@@ -138,10 +147,11 @@ tasks.withType<Test>().configureEach {
     useJUnitPlatform()
     maxHeapSize = "256m"
     systemProperty("junit.jupiter.execution.timeout.default", "10s")
-    systemProperty("java.io.tmpdir", testTmpDir.get().asFile.absolutePath)
+    val tmpDirFile = testTmpDir.get().asFile
+    systemProperty("java.io.tmpdir", tmpDirFile.absolutePath)
 
     doFirst {
-        testTmpDir.get().asFile.mkdirs()
+        tmpDirFile.mkdirs()
     }
 }
 

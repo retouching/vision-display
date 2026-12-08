@@ -9,4 +9,6 @@ dependencies {
         // The Clojars POM declares clojure as a transitive dependency, though zstd-java is pure Java.
         exclude(group = "org.clojure", module = "clojure")
     }
+
+    testImplementation(testFixtures(project(":api")))
 }
