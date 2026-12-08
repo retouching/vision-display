@@ -23,6 +23,7 @@ dependencies {
     implementation(libs.plugin.shadow)
     implementation(libs.plugin.maven.publish)
     implementation(libs.plugin.japicmp)
+    implementation(libs.plugin.jmh)
 }
 
 tasks.register("resolveAndLockAll") {

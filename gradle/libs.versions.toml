@@ -7,6 +7,8 @@ nullaway = "0.14.4"
 shadow = "9.6.1"
 maven-publish = "0.37.0"
 japicmp = "0.4.6"
+jmh-plugin = "0.7.4"
+jmh = "1.37"
 jspecify = "1.0.1"
 jetbrains-annotations = "26.1.0"
 spigot-api = "1.21-R0.1-20240807.214924-87"
@@ -24,6 +26,7 @@ plugin-errorprone = { module = "net.ltgt.errorprone:net.ltgt.errorprone.gradle.p
 plugin-shadow = { module = "com.gradleup.shadow:com.gradleup.shadow.gradle.plugin", version.ref = "shadow" }
 plugin-maven-publish = { module = "com.vanniktech.maven.publish:com.vanniktech.maven.publish.gradle.plugin", version.ref = "maven-publish" }
 plugin-japicmp = { module = "me.champeau.gradle.japicmp:me.champeau.gradle.japicmp.gradle.plugin", version.ref = "japicmp" }
+plugin-jmh = { module = "me.champeau.jmh:me.champeau.jmh.gradle.plugin", version.ref = "jmh-plugin" }
 
 errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }
 nullaway = { module = "com.uber.nullaway:nullaway", version.ref = "nullaway" }
@@ -43,6 +46,8 @@ junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 assertj-core = { module = "org.assertj:assertj-core", version.ref = "assertj" }
 archunit-junit6 = { module = "com.tngtech.archunit:archunit-junit6", version.ref = "archunit" }
+jmh-core = { module = "org.openjdk.jmh:jmh-core", version.ref = "jmh" }
+jmh-generator-annprocess = { module = "org.openjdk.jmh:jmh-generator-annprocess", version.ref = "jmh" }
 
 [plugins]
 foojay = { id = "org.gradle.toolchains.foojay-resolver-convention", version.ref = "foojay" }

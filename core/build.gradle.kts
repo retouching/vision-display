@@ -1,6 +1,7 @@
 plugins {
     id("visiondisplay.java")
     id("visiondisplay.fixtures")
+    id("visiondisplay.jmh")
 }
 
 dependencies {
