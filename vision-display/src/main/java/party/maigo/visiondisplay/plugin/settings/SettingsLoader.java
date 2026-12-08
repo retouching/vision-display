@@ -64,8 +64,14 @@ public final class SettingsLoader {
             "bandwidth-per-viewer",
             "bandwidth-total",
             "map-id-start");
-    private static final Set<String> LIMITS_KEYS =
-            Set.of("max-screen-size", "max-screens", "max-image-pixels", "max-local-file-bytes", "max-total-memory");
+    private static final Set<String> LIMITS_KEYS = Set.of(
+            "max-screen-size",
+            "max-screens",
+            "max-image-pixels",
+            "max-local-file-bytes",
+            "max-gif-frames",
+            "max-animation-memory",
+            "max-total-memory");
     private static final Set<String> URL_KEYS = Set.of(
             "max-download",
             "connect-timeout",
@@ -253,6 +259,22 @@ public final class SettingsLoader {
                 MediaSettings.MAX_LOCAL_FILE_BYTES_CEILING,
                 MediaSettings.DEFAULT_MAX_LOCAL_FILE_BYTES,
                 limitErrors);
+        int maxGifFrames = readInt(
+                limitsSec,
+                "limits.max-gif-frames",
+                "max-gif-frames",
+                1,
+                MediaSettings.MAX_GIF_FRAMES_CEILING,
+                MediaSettings.DEFAULT_MAX_GIF_FRAMES,
+                limitErrors);
+        long maxAnimationMemory = readBytes(
+                limitsSec,
+                "limits.max-animation-memory",
+                "max-animation-memory",
+                1L,
+                MediaSettings.MAX_ANIMATION_MEMORY_CEILING,
+                MediaSettings.DEFAULT_MAX_ANIMATION_MEMORY_BYTES,
+                limitErrors);
         long maxTotalMemory = readBytes(
                 limitsSec,
                 "limits.max-total-memory",
@@ -285,7 +307,8 @@ public final class SettingsLoader {
                 screenSize[1],
                 mapIdStart,
                 EngineSettings.DEFAULT_GROUP_GRACE);
-        var mediaSettings = new MediaSettings(maxImagePixels, maxLocalFileBytes, mediaThreads, maxTotalMemory);
+        var mediaSettings = new MediaSettings(
+                maxImagePixels, maxLocalFileBytes, mediaThreads, maxTotalMemory, maxGifFrames, maxAnimationMemory);
         var settings = new PluginSettings(engineSettings, mediaSettings, urlSettings, viewDistance, updateDistance);
 
         return new LoadResult(settings, limitErrors, engineErrors, warnings);

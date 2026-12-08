@@ -22,16 +22,13 @@ import java.util.function.BooleanSupplier;
 import party.maigo.visiondisplay.api.playback.Playback;
 import party.maigo.visiondisplay.api.playback.PlaybackState;
 import party.maigo.visiondisplay.core.engine.Engine;
+import party.maigo.visiondisplay.core.engine.PlaybackSnapshot;
 
-/** Package-private {@link Playback} controller delegating to {@link Engine}. */
+/** Package-private {@link Playback} controller delegating live state and controls to {@link Engine}. */
 final class BukkitPlayback implements Playback {
     private final String screenId;
     private final Engine engine;
     private final BooleanSupplier removedCheck;
-    private volatile PlaybackState state = PlaybackState.STOPPED;
-    private volatile Duration position = Duration.ZERO;
-    private volatile Duration duration = Duration.ZERO;
-    private volatile boolean looping;
 
     BukkitPlayback(String screenId, Engine engine, BooleanSupplier removedCheck) {
         this.screenId = Objects.requireNonNull(screenId, "screenId");
@@ -41,35 +38,33 @@ final class BukkitPlayback implements Playback {
 
     @Override
     public PlaybackState state() {
-        return state;
+        return snapshot().state();
     }
 
     @Override
     public Duration position() {
-        return position;
+        return snapshot().position();
     }
 
     @Override
     public Duration duration() {
-        return duration;
+        return snapshot().duration();
     }
 
     @Override
     public boolean isLooping() {
-        return looping;
+        return snapshot().looping();
     }
 
     @Override
     public void play() {
         requireActive();
-        state = PlaybackState.PLAYING;
         engine.setPlaybackState(screenId, PlaybackState.PLAYING);
     }
 
     @Override
     public void pause() {
         requireActive();
-        state = PlaybackState.PAUSED;
         engine.setPlaybackState(screenId, PlaybackState.PAUSED);
     }
 
@@ -81,14 +76,21 @@ final class BukkitPlayback implements Playback {
         }
 
         requireActive();
-        position = target;
         engine.seek(screenId, target.toNanos());
     }
 
     @Override
     public void setLooping(boolean looping) {
         requireActive();
-        this.looping = looping;
+        engine.setLooping(screenId, looping);
+    }
+
+    private PlaybackSnapshot snapshot() {
+        if (removedCheck.getAsBoolean()) {
+            return PlaybackSnapshot.STOPPED;
+        }
+
+        return engine.playbackSnapshot(screenId);
     }
 
     private void requireActive() {

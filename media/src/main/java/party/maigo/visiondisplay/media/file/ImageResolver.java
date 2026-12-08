@@ -34,6 +34,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.jspecify.annotations.Nullable;
 import party.maigo.visiondisplay.api.exception.SourceLoadException;
 import party.maigo.visiondisplay.api.exception.VisionDisplayException;
@@ -49,6 +50,10 @@ import party.maigo.visiondisplay.core.provider.SourceResolver;
 import party.maigo.visiondisplay.core.schedule.Ticker;
 import party.maigo.visiondisplay.media.MediaSettings;
 import party.maigo.visiondisplay.media.decode.ImageDecoder;
+import party.maigo.visiondisplay.media.gif.AnimationMemoryBudget;
+import party.maigo.visiondisplay.media.gif.DecodedGif;
+import party.maigo.visiondisplay.media.gif.GifDecoder;
+import party.maigo.visiondisplay.media.gif.GifFrameProvider;
 
 /**
  * Resolves local {@link ImageSource} files off the server and broadcast threads, deduplicating in-flight loads and
@@ -73,8 +78,9 @@ public final class ImageResolver implements SourceResolver {
     private final System.Logger logger;
     private final BoundedFileReader fileReader;
     private final ImageConverter converter;
+    private final GifDecoder gifDecoder;
     private final FrameCache cache;
-    private final Map<FrameCache.Key, CompletableFuture<IndexedFrame>> inFlight = new ConcurrentHashMap<>();
+    private final Map<FrameCache.Key, CompletableFuture<DecodedAsset>> inFlight = new ConcurrentHashMap<>();
     private final Executor ioExecutor;
     private final Executor mediaExecutor;
     private final @Nullable ExecutorService managedIoExecutor;
@@ -92,7 +98,9 @@ public final class ImageResolver implements SourceResolver {
         this.ticker = Objects.requireNonNull(ticker, "ticker");
         this.logger = Objects.requireNonNull(logger, "logger");
         this.fileReader = new BoundedFileReader();
-        this.converter = new ImageConverter(new ImageDecoder(settings.maxImagePixels(), decodeSemaphore(settings)));
+        Semaphore decodePermits = decodeSemaphore(settings);
+        this.converter = new ImageConverter(new ImageDecoder(settings.maxImagePixels(), decodePermits));
+        this.gifDecoder = createGifDecoder(settings, decodePermits);
         this.cache = new FrameCache(settings.maxCacheBytes());
         this.managedIoExecutor = createIoExecutor();
         this.managedMediaExecutor = createMediaPool(settings.mediaThreads(), logger);
@@ -114,7 +122,9 @@ public final class ImageResolver implements SourceResolver {
         this.ticker = Objects.requireNonNull(ticker, "ticker");
         this.logger = Objects.requireNonNull(logger, "logger");
         this.fileReader = new BoundedFileReader();
-        this.converter = new ImageConverter(new ImageDecoder(settings.maxImagePixels(), decodeSemaphore(settings)));
+        Semaphore decodePermits = decodeSemaphore(settings);
+        this.converter = new ImageConverter(new ImageDecoder(settings.maxImagePixels(), decodePermits));
+        this.gifDecoder = createGifDecoder(settings, decodePermits);
         this.cache = new FrameCache(settings.maxCacheBytes());
         this.managedIoExecutor = null;
         this.managedMediaExecutor = createMediaPool(settings.mediaThreads(), logger);
@@ -128,7 +138,9 @@ public final class ImageResolver implements SourceResolver {
         this.ticker = Objects.requireNonNull(ticker, "ticker");
         this.logger = Objects.requireNonNull(logger, "logger");
         this.fileReader = new BoundedFileReader();
-        this.converter = new ImageConverter(new ImageDecoder(settings.maxImagePixels(), decodeSemaphore(settings)));
+        Semaphore decodePermits = decodeSemaphore(settings);
+        this.converter = new ImageConverter(new ImageDecoder(settings.maxImagePixels(), decodePermits));
+        this.gifDecoder = createGifDecoder(settings, decodePermits);
         this.cache = new FrameCache(settings.maxCacheBytes());
         this.managedIoExecutor = null;
         this.managedMediaExecutor = null;
@@ -178,7 +190,103 @@ public final class ImageResolver implements SourceResolver {
         MapPalette palette = context.palette();
         var key = new FrameCache.Key(imageSource.file(), imageSource.options(), columns, rows, palette.hash());
 
-        return resolveFrame(key, palette).thenApply(StaticImageProvider::new);
+        IndexedFrame cached = cache.lookup(key);
+        if (cached != null) {
+            return CompletableFuture.completedFuture(new StaticImageProvider(cached));
+        }
+
+        return resolveAsset(key, palette).thenApply(ImageResolver::toProvider);
+    }
+
+    private CompletableFuture<DecodedAsset> resolveAsset(FrameCache.Key key, MapPalette palette) {
+        var created = new CompletableFuture<DecodedAsset>();
+        CompletableFuture<DecodedAsset> existing = inFlight.putIfAbsent(key, created);
+        if (existing != null) {
+            return existing;
+        }
+
+        startLoad(key, palette, created);
+
+        return created;
+    }
+
+    private void startLoad(FrameCache.Key key, MapPalette palette, CompletableFuture<DecodedAsset> target) {
+        Path file = key.file();
+        RenderOptions options = key.options();
+        int columns = key.columns();
+        int rows = key.rows();
+
+        try {
+            CompletableFuture<DecodedAsset> ignored = CompletableFuture.supplyAsync(
+                            () -> fileReader.readBounded(file, settings.maxLocalFileBytes()), ioExecutor)
+                    .thenApplyAsync(bytes -> decodeAsset(bytes, options, columns, rows, palette), mediaExecutor)
+                    .orTimeout(LOAD_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)
+                    .whenComplete((asset, failure) -> finishLoad(key, target, asset, failure));
+        } catch (RejectedExecutionException rejected) {
+            finishLoad(key, target, null, new SourceLoadException("media pool busy: load queue full", rejected));
+        }
+    }
+
+    private DecodedAsset decodeAsset(byte[] bytes, RenderOptions options, int columns, int rows, MapPalette palette) {
+        if (GifDecoder.isGif(bytes)) {
+            DecodedGif decoded = gifDecoder.decode(bytes, options, columns, rows, palette);
+            if (decoded.frameCount() > 1) {
+                return new AnimatedAsset(decoded);
+            }
+
+            IndexedFrame single = decoded.firstFrameAsIndexed();
+            decoded.release();
+            return new StaticAsset(single);
+        }
+
+        return new StaticAsset(converter.convert(bytes, options, columns, rows, palette));
+    }
+
+    private void finishLoad(
+            FrameCache.Key key,
+            CompletableFuture<DecodedAsset> target,
+            @Nullable DecodedAsset asset,
+            @Nullable Throwable failure) {
+        inFlight.remove(key, target);
+
+        if (failure != null) {
+            target.completeExceptionally(translateFailure(failure));
+            return;
+        }
+
+        DecodedAsset resolved = Objects.requireNonNull(asset, "asset must be present when failure is null");
+        if (resolved instanceof StaticAsset staticAsset) {
+            cache.put(key, staticAsset.frame());
+        }
+        target.complete(resolved);
+    }
+
+    private static FrameProvider toProvider(DecodedAsset asset) {
+        return switch (asset) {
+            case StaticAsset staticAsset -> new StaticImageProvider(staticAsset.frame());
+            case AnimatedAsset animated -> {
+                DecodedGif gif = animated.gif();
+                // Retain for additional concurrent waiters; the first provider takes the initial reference.
+                if (animated.claimInitialRef()) {
+                    yield new GifFrameProvider(gif);
+                }
+                if (gif.retain()) {
+                    yield new GifFrameProvider(gif);
+                }
+                throw new SourceLoadException("animated GIF was already released");
+            }
+        };
+    }
+
+    private static GifDecoder createGifDecoder(MediaSettings settings, Semaphore decodePermits) {
+        var budget = new AnimationMemoryBudget(settings.maxCacheBytes());
+
+        return new GifDecoder(
+                settings.maxImagePixels(),
+                settings.maxGifFrames(),
+                settings.maxAnimationMemoryBytes(),
+                budget,
+                decodePermits);
     }
 
     /**
@@ -202,7 +310,7 @@ public final class ImageResolver implements SourceResolver {
             stopExecutor(managedIoExecutor, "VisionDisplay io executor", deadlineNanos);
         }
 
-        for (Map.Entry<FrameCache.Key, CompletableFuture<IndexedFrame>> entry : List.copyOf(inFlight.entrySet())) {
+        for (Map.Entry<FrameCache.Key, CompletableFuture<DecodedAsset>> entry : List.copyOf(inFlight.entrySet())) {
             if (inFlight.remove(entry.getKey(), entry.getValue())) {
                 entry.getValue()
                         .completeExceptionally(new SourceLoadException("image load cancelled: resolver stopped"));
@@ -231,57 +339,6 @@ public final class ImageResolver implements SourceResolver {
                 new ArrayBlockingQueue<>(MEDIA_QUEUE),
                 factory,
                 new ThreadPoolExecutor.AbortPolicy());
-    }
-
-    private CompletableFuture<IndexedFrame> resolveFrame(FrameCache.Key key, MapPalette palette) {
-        IndexedFrame cached = cache.lookup(key);
-        if (cached != null) {
-            return CompletableFuture.completedFuture(cached);
-        }
-
-        var created = new CompletableFuture<IndexedFrame>();
-        CompletableFuture<IndexedFrame> existing = inFlight.putIfAbsent(key, created);
-        if (existing != null) {
-            return existing;
-        }
-
-        startLoad(key, palette, created);
-
-        return created;
-    }
-
-    private void startLoad(FrameCache.Key key, MapPalette palette, CompletableFuture<IndexedFrame> target) {
-        Path file = key.file();
-        RenderOptions options = key.options();
-        int columns = key.columns();
-        int rows = key.rows();
-
-        try {
-            CompletableFuture<IndexedFrame> ignored = CompletableFuture.supplyAsync(
-                            () -> fileReader.readBounded(file, settings.maxLocalFileBytes()), ioExecutor)
-                    .thenApplyAsync(bytes -> converter.convert(bytes, options, columns, rows, palette), mediaExecutor)
-                    .orTimeout(LOAD_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)
-                    .whenComplete((frame, failure) -> finishLoad(key, target, frame, failure));
-        } catch (RejectedExecutionException rejected) {
-            finishLoad(key, target, null, new SourceLoadException("media pool busy: load queue full", rejected));
-        }
-    }
-
-    private void finishLoad(
-            FrameCache.Key key,
-            CompletableFuture<IndexedFrame> target,
-            @Nullable IndexedFrame frame,
-            @Nullable Throwable failure) {
-        inFlight.remove(key, target);
-
-        if (failure != null) {
-            target.completeExceptionally(translateFailure(failure));
-            return;
-        }
-
-        IndexedFrame resolved = Objects.requireNonNull(frame, "frame must be present when failure is null");
-        cache.put(key, resolved);
-        target.complete(resolved);
     }
 
     private static Throwable translateFailure(Throwable failure) {
@@ -325,5 +382,26 @@ public final class ImageResolver implements SourceResolver {
         int cappedPermits = (int) Math.min(Integer.MAX_VALUE, totalPermits);
 
         return new Semaphore(cappedPermits);
+    }
+
+    private sealed interface DecodedAsset permits StaticAsset, AnimatedAsset {}
+
+    private record StaticAsset(IndexedFrame frame) implements DecodedAsset {}
+
+    private static final class AnimatedAsset implements DecodedAsset {
+        private final DecodedGif gif;
+        private final AtomicBoolean claimed = new AtomicBoolean();
+
+        private AnimatedAsset(DecodedGif gif) {
+            this.gif = gif;
+        }
+
+        private DecodedGif gif() {
+            return gif;
+        }
+
+        private boolean claimInitialRef() {
+            return claimed.compareAndSet(false, true);
+        }
     }
 }

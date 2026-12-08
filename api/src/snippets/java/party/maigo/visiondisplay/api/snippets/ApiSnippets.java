@@ -23,6 +23,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.UUID;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
 import org.bukkit.plugin.Plugin;
 import party.maigo.visiondisplay.api.Screen;
 import party.maigo.visiondisplay.api.ScreenFacing;
@@ -30,7 +32,10 @@ import party.maigo.visiondisplay.api.ScreenGeometry;
 import party.maigo.visiondisplay.api.ScreenService;
 import party.maigo.visiondisplay.api.ScreenSpec;
 import party.maigo.visiondisplay.api.VisionDisplay;
+import party.maigo.visiondisplay.api.event.PlaybackEndEvent;
 import party.maigo.visiondisplay.api.palette.MapPalette;
+import party.maigo.visiondisplay.api.playback.Playback;
+import party.maigo.visiondisplay.api.playback.PlaybackState;
 import party.maigo.visiondisplay.api.source.ContentSource;
 import party.maigo.visiondisplay.api.source.DitherMode;
 import party.maigo.visiondisplay.api.source.FitMode;
@@ -100,6 +105,43 @@ final class ApiSnippets {
             sink.submitIndexed(pixels);
         });
         screen.setSource(custom);
+        // @end
+    }
+
+    static void videoPlayback(Screen screen) {
+        // @start region="video-playback"
+        screen.setSource(ContentSource.video(Path.of("plugins/MyPlugin/intro.vf")));
+        Playback playback = screen.playback();
+        playback.setLooping(false);
+        playback.play();
+        // @end
+    }
+
+    static void playbackControls(Screen screen) {
+        // @start region="playback-controls"
+        Playback playback = screen.playback();
+        if (playback.state() == PlaybackState.PLAYING) {
+            playback.pause();
+            playback.seek(Duration.ofSeconds(10));
+        }
+        // @end
+    }
+
+    static final class PlaybackEndListener implements Listener {
+        private final ScreenService service;
+
+        PlaybackEndListener(ScreenService service) {
+            this.service = service;
+        }
+
+        // @start region="playback-end-listener"
+        @EventHandler
+        void onPlaybackEnd(PlaybackEndEvent event) {
+            service.screen(event.screenId()).ifPresent(screen -> {
+                screen.playback().seek(Duration.ZERO);
+                screen.playback().play();
+            });
+        }
         // @end
     }
 }

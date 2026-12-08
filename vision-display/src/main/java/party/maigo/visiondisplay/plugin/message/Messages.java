@@ -158,6 +158,11 @@ public final class Messages {
         return prefixed("source-set-url", Map.of("id", id, "url", redactedUrl));
     }
 
+    /** Formats the video-source confirmation message. */
+    public String sourceSetVideo(String id, String file) {
+        return prefixed("source-set-video", Map.of("id", id, "file", file));
+    }
+
     /** Formats the invalid render-option message. */
     public String sourceInvalidOption(String option) {
         return prefixed("source-invalid-option", Map.of("option", option));
@@ -193,6 +198,11 @@ public final class Messages {
         return prefixed("player-source-set-url", Map.of("id", id, "player", player, "url", redactedUrl));
     }
 
+    /** Formats the per-player video-source confirmation message. */
+    public String playerSourceSetVideo(String id, String player, String file) {
+        return prefixed("player-source-set-video", Map.of("id", id, "player", player, "file", file));
+    }
+
     /** Formats the per-player source-cleared confirmation message. */
     public String playerSourceCleared(String id, String player) {
         return prefixed("player-source-cleared", Map.of("id", id, "player", player));
@@ -211,6 +221,26 @@ public final class Messages {
     /** Formats the refresh-failed message. */
     public String refreshFailed(String id, String reason) {
         return prefixed("refresh-failed", Map.of("id", id, "reason", reason));
+    }
+
+    /** Formats the playback-started message. */
+    public String playbackPlayed(String id) {
+        return prefixed("playback-played", Map.of("id", id));
+    }
+
+    /** Formats the playback-paused message. */
+    public String playbackPaused(String id) {
+        return prefixed("playback-paused", Map.of("id", id));
+    }
+
+    /** Formats the playback-seeked message. */
+    public String playbackSeeked(String id, String position) {
+        return prefixed("playback-seeked", Map.of("id", id, "position", position));
+    }
+
+    /** Formats the invalid seek-time message. */
+    public String playbackInvalidTime(String time) {
+        return prefixed("playback-invalid-time", Map.of("time", time));
     }
 
     /** Formats the reload-started message. */

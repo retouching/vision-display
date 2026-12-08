@@ -458,6 +458,7 @@ public final class Engine {
         EngineScreen screen = requireScreen(screenId);
         ResolvedSource resolved = ResolvedSource.of(source);
         screen.globalSource = resolved;
+        screen.loopingOverride = null;
 
         CompletableFuture<Void> loadFuture =
                 ensureGroupAndResolve(screen, resolved).future();
@@ -582,6 +583,57 @@ public final class Engine {
         for (ContentGroup group : screen.groups.values()) {
             group.postSeek(positionNanos);
         }
+    }
+
+    /**
+     * Sets looping playback on the global content group of {@code screenId}.
+     *
+     * @param screenId the screen identifier
+     * @param looping {@code true} to loop continuously, {@code false} to stop at the end
+     */
+    public void setLooping(String screenId, boolean looping) {
+        Objects.requireNonNull(screenId, "screenId");
+        EngineScreen screen = requireScreen(screenId);
+        screen.loopingOverride = looping;
+
+        ResolvedSource global = screen.globalSource;
+        if (global != null) {
+            ContentGroup group = screen.groups.get(global);
+            if (group != null && !group.isClosed()) {
+                group.postSetLooping(looping);
+            }
+        }
+    }
+
+    /**
+     * Returns an immutable playback snapshot for the global source of {@code screenId}.
+     *
+     * @param screenId the screen identifier
+     * @return the current playback snapshot, or {@link PlaybackSnapshot#STOPPED} if no animated global source is active
+     */
+    public PlaybackSnapshot playbackSnapshot(String screenId) {
+        Objects.requireNonNull(screenId, "screenId");
+        EngineScreen screen = screens.get(normalizeId(screenId));
+        if (screen == null) {
+            return PlaybackSnapshot.STOPPED;
+        }
+
+        ResolvedSource global = screen.globalSource;
+        if (global == null) {
+            return PlaybackSnapshot.STOPPED;
+        }
+
+        ContentGroup group = screen.groups.get(global);
+        if (group == null || group.isClosed()) {
+            return PlaybackSnapshot.STOPPED;
+        }
+
+        long nowNanos = ticker.nanos();
+        return new PlaybackSnapshot(
+                group.playbackState(),
+                Duration.ofNanos(group.playbackPositionNanos(nowNanos)),
+                Duration.ofNanos(group.playbackDurationNanos()),
+                group.isPlaybackLooping());
     }
 
     /**
@@ -873,6 +925,10 @@ public final class Engine {
             }
 
             if (inserted) {
+                Boolean override = screen.loopingOverride;
+                if (override != null && resolved.equals(screen.globalSource)) {
+                    candidate.postSetLooping(override);
+                }
                 wakeClock();
                 return new GroupResolution(candidate, resolveIntoGroup(screen, candidate, resolved, initialGeneration));
             }
@@ -978,6 +1034,7 @@ public final class Engine {
         private final Map<ResolvedSource, ContentGroup> groups = new ConcurrentHashMap<>();
         private final Map<UUID, ViewerAssignment> viewerAssignments = new ConcurrentHashMap<>();
         private volatile @Nullable ResolvedSource globalSource;
+        private volatile @Nullable Boolean loopingOverride;
 
         private EngineScreen(String id, String ownerKey, ScreenLayout layout, int viewDistance, int updateDistance) {
             this.id = id;

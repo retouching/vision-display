@@ -218,6 +218,30 @@ final class SettingsLoaderTest {
         assertThat(result.limitErrors()).anyMatch(error -> error.contains("url.allowed-internal-hosts"));
     }
 
+    @Test
+    void loadsGifFrameAndAnimationMemoryLimitsAndRejectsOverCeiling(@TempDir Path tempDir) throws IOException {
+        Files.writeString(tempDir.resolve("config.yml"), """
+                limits:
+                  max-gif-frames: 1200
+                  max-animation-memory: 64MB
+                """);
+
+        SettingsLoader.LoadResult valid = SettingsLoader.load(tempDir);
+        assertThat(valid.limitErrors()).isEmpty();
+        assertThat(valid.settings().media().maxGifFrames()).isEqualTo(1200);
+        assertThat(valid.settings().media().maxAnimationMemoryBytes()).isEqualTo(64L * 1024 * 1024);
+
+        Files.writeString(tempDir.resolve("config.yml"), """
+                limits:
+                  max-gif-frames: 3601
+                  max-animation-memory: 129MB
+                """);
+
+        SettingsLoader.LoadResult invalid = SettingsLoader.load(tempDir);
+        assertThat(invalid.limitErrors()).anyMatch(e -> e.contains("limits.max-gif-frames"));
+        assertThat(invalid.limitErrors()).anyMatch(e -> e.contains("limits.max-animation-memory"));
+    }
+
     private static System.Logger noopLogger() {
         return new System.Logger() {
             @Override

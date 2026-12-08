@@ -68,4 +68,29 @@ public non-sealed interface PulledFrameProvider extends FrameProvider {
      * @param positionNanos the target playback position in nanoseconds
      */
     default void seek(long positionNanos) {}
+
+    /**
+     * Returns the total duration of this media in nanoseconds, or {@code 0} if unknown.
+     *
+     * @return total duration in nanoseconds
+     */
+    default long durationNanos() {
+        return 0L;
+    }
+
+    /**
+     * Returns whether looping is currently enabled on this provider.
+     *
+     * @return {@code true} if looping
+     */
+    default boolean isLooping() {
+        return false;
+    }
+
+    /**
+     * Updates whether this provider loops when reaching the end of the media.
+     *
+     * @param looping {@code true} to loop, {@code false} to stop at the end
+     */
+    default void setLooping(boolean looping) {}
 }

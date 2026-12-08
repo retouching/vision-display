@@ -10,7 +10,7 @@ commands:
     description: Manage Vision Display screens
     aliases:
       - vd
-    usage: /vd <create|remove|list|source|player|refresh|reload>
+    usage: /vd <create|remove|list|source|player|refresh|play|pause|seek|reload>
 permissions:
   visiondisplay.admin:
     description: Grants access to all Vision Display commands
@@ -22,6 +22,9 @@ permissions:
       visiondisplay.command.source: true
       visiondisplay.command.player: true
       visiondisplay.command.refresh: true
+      visiondisplay.command.play: true
+      visiondisplay.command.pause: true
+      visiondisplay.command.seek: true
       visiondisplay.command.reload: true
   visiondisplay.command.create:
     description: Create a Vision Display screen
@@ -40,6 +43,15 @@ permissions:
     default: op
   visiondisplay.command.refresh:
     description: Trigger an immediate refresh of a Vision Display screen
+    default: op
+  visiondisplay.command.play:
+    description: Start or resume playback on a Vision Display screen
+    default: op
+  visiondisplay.command.pause:
+    description: Pause playback on a Vision Display screen
+    default: op
+  visiondisplay.command.seek:
+    description: Seek playback to a position on a Vision Display screen
     default: op
   visiondisplay.command.reload:
     description: Reload Vision Display configuration and messages

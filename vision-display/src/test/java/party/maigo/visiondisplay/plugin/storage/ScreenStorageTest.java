@@ -189,6 +189,24 @@ final class ScreenStorageTest {
         assertThat(Files.readString(screensFile)).contains("nether_wall:");
     }
 
+    @Test
+    void persistsAndRestoresVideoSourceWithLoopFlag(@TempDir Path tempDir) throws IOException {
+        Path mediaRoot = tempDir.resolve("media");
+        Files.createDirectories(mediaRoot);
+        Files.write(mediaRoot.resolve("demo.vf"), new byte[] {'V', 'D', 'F', 0});
+
+        var storage = new ScreenStorage(tempDir, PluginSettings::defaults, Runnable::run, noopLogger());
+        storage.recordCreated(new PersistedScreen(
+                "cinema", "world", 10, 64, 20, ScreenFacing.NORTH, 2, 1, true, PersistedSource.video("demo.vf", true)));
+
+        var reloaded = new ScreenStorage(tempDir, PluginSettings::defaults, Runnable::run, noopLogger());
+        reloaded.load();
+
+        assertThat(reloaded.screens()).hasSize(1);
+        PersistedScreen entry = reloaded.screens().getFirst();
+        assertThat(entry.source()).isEqualTo(new PersistedVideoSource("demo.vf", true));
+    }
+
     private static final class FakeScreenService implements ScreenService {
         private final Map<String, FakeScreen> screens = new LinkedHashMap<>();
 

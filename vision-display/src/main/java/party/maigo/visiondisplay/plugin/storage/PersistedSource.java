@@ -17,11 +17,12 @@
 package party.maigo.visiondisplay.plugin.storage;
 
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 import party.maigo.visiondisplay.api.source.RenderOptions;
 import party.maigo.visiondisplay.api.source.UrlSource;
 
 /** Closed set of persisted global content sources written to {@code screens.yml}. */
-public sealed interface PersistedSource permits PersistedImageSource, PersistedUrlSource {
+public sealed interface PersistedSource permits PersistedImageSource, PersistedUrlSource, PersistedVideoSource {
     /**
      * Creates a persisted image source entry.
      *
@@ -52,5 +53,18 @@ public sealed interface PersistedSource permits PersistedImageSource, PersistedU
                 options.fitMode(),
                 options.ditherMode(),
                 options.alphaThreshold());
+    }
+
+    /**
+     * Creates a persisted video source entry.
+     *
+     * @param file relative path inside {@code media/}
+     * @param looping optional explicit looping override, or {@code null} for the file default
+     * @return the persisted video source
+     */
+    static PersistedSource video(String file, @Nullable Boolean looping) {
+        Objects.requireNonNull(file, "file");
+
+        return new PersistedVideoSource(file, looping);
     }
 }

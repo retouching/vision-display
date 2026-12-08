@@ -43,6 +43,7 @@ import party.maigo.visiondisplay.api.ScreenService;
 import party.maigo.visiondisplay.backend.bukkit.bootstrap.BukkitBootstrap;
 import party.maigo.visiondisplay.backend.bukkit.bootstrap.BukkitEngine;
 import party.maigo.visiondisplay.core.engine.Engine;
+import party.maigo.visiondisplay.core.provider.VideoResolver;
 import party.maigo.visiondisplay.core.schedule.Ticker;
 import party.maigo.visiondisplay.media.custom.CustomSourceResolver;
 import party.maigo.visiondisplay.media.file.ImageResolver;
@@ -112,6 +113,10 @@ final class StartedPlugin {
             var customResolver = new CustomSourceResolver(engine.ioExecutor(), imageResolver.mediaExecutor(), logger);
             engine.resolvers().register(customResolver);
             stops.addFirst(ignored -> customResolver.stop());
+
+            var videoResolver = new VideoResolver(ticker, logger);
+            engine.resolvers().register(videoResolver);
+            stops.addFirst(videoResolver::stop);
 
             ScreenService service = engine.service();
             plugin.getServer()

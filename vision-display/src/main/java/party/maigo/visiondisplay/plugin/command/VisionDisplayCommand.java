@@ -39,6 +39,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 import org.bukkit.util.RayTraceResult;
+import org.jspecify.annotations.Nullable;
 import party.maigo.visiondisplay.api.Screen;
 import party.maigo.visiondisplay.api.ScreenFacing;
 import party.maigo.visiondisplay.api.ScreenGeometry;
@@ -78,13 +79,17 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
     private static final String PERM_SOURCE = "visiondisplay.command.source";
     private static final String PERM_PLAYER = "visiondisplay.command.player";
     private static final String PERM_REFRESH = "visiondisplay.command.refresh";
+    private static final String PERM_PLAY = "visiondisplay.command.play";
+    private static final String PERM_PAUSE = "visiondisplay.command.pause";
+    private static final String PERM_SEEK = "visiondisplay.command.seek";
     private static final String PERM_RELOAD = "visiondisplay.command.reload";
 
-    private static final String ROOT_USAGE = "/vd <create|remove|list|source|player|refresh|reload>";
+    private static final String ROOT_USAGE = "/vd <create|remove|list|source|player|refresh|play|pause|seek|reload>";
     private static final double TARGET_RANGE_BLOCKS = 10.0;
     private static final List<String> SUBCOMMANDS =
-            List.of("create", "remove", "list", "source", "player", "refresh", "reload");
-    private static final List<String> SOURCE_TYPES = List.of("image", "url");
+            List.of("create", "remove", "list", "source", "player", "refresh", "play", "pause", "seek", "reload");
+    private static final List<String> SOURCE_TYPES = List.of("image", "url", "video");
+    private static final List<String> VIDEO_OPTION_SUGGESTIONS = List.of("loop=true", "loop=false");
     private static final List<String> PLAYER_ACTIONS = List.of("set", "clear");
     private static final List<String> OPTION_SUGGESTIONS = List.of(
             "fit=fit",
@@ -201,6 +206,9 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
                 case "source" -> handleSource(actor, args, messages);
                 case "player" -> handlePlayer(actor, args, messages);
                 case "refresh" -> handleRefresh(actor, args, messages);
+                case "play" -> handlePlay(actor, args, messages);
+                case "pause" -> handlePause(actor, args, messages);
+                case "seek" -> handleSeek(actor, args, messages);
                 case "reload" -> handleReload(actor, messages);
                 default -> actor.reply().send(messages.unknownSubcommand(args[0], ROOT_USAGE));
             }
@@ -235,7 +243,8 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         }
 
         return switch (sub) {
-            case "remove", "refresh" -> args.length == 2 ? filterPrefix(screenIds(), args[1]) : List.of();
+            case "remove", "refresh", "play", "pause", "seek" ->
+                args.length == 2 ? filterPrefix(screenIds(), args[1]) : List.of();
             case "source" -> completeSource(args);
             case "player" -> completePlayer(args);
             default -> List.of();
@@ -385,10 +394,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
             return;
         }
         if (args.length < 4) {
-            actor.reply()
-                    .send(
-                            messages.usage(
-                                    "/vd source <id> <image <file>|url <url>> [refresh=...] [fit=...] [dither=...] [alpha=...]"));
+            actor.reply().send(messages.usage("/vd source <id> <image <file>|url <url>|video <file>> [options]"));
             return;
         }
 
@@ -404,6 +410,10 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
 
         if ("url".equals(type)) {
             handleUrlSource(actor, screen, args, messages);
+            return;
+        }
+        if ("video".equals(type)) {
+            handleVideoSource(actor, screen, args, messages);
             return;
         }
         if (!"image".equals(type)) {
@@ -464,6 +474,57 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         actor.reply().send(messages.sourceSetUrl(screen.id(), template.redacted()));
     }
 
+    private void handleVideoSource(CommandActor actor, Screen screen, String[] args, Messages messages) {
+        String fileArg = args[3];
+        ArgumentParsers.ParsedVideoOptions parsedOptions = ArgumentParsers.parseVideoOptions(args, 4);
+        if (parsedOptions.invalidToken() != null) {
+            actor.reply().send(messages.sourceInvalidOption(parsedOptions.invalidToken()));
+            return;
+        }
+
+        try {
+            MediaPaths.validateRelativePath(fileArg);
+        } catch (SourceRefusedException refused) {
+            logger.log(
+                    System.Logger.Level.DEBUG,
+                    "Refused video path for screen {0}: {1}",
+                    LogSanitizer.sanitizeForLog(screen.id()),
+                    LogSanitizer.sanitizeForLog(fileArg));
+            actor.reply().send(messages.sourceFileRefused(refusalReason(refused)));
+            return;
+        }
+
+        Boolean looping = parsedOptions.looping();
+        ioExecutor.execute(() -> applyVideoSourceOffThread(screen, fileArg, looping, actor.reply()));
+    }
+
+    private void applyVideoSourceOffThread(Screen screen, String fileArg, @Nullable Boolean looping, Reply reply) {
+        Messages messages = messagesSupplier.get();
+
+        try {
+            Path confined = MediaPaths.confine(mediaRoot, fileArg);
+            screen.setSource(ContentSource.video(confined));
+            if (looping != null) {
+                screen.playback().setLooping(looping);
+            }
+            storage.recordSourceUpdated(screen.id(), PersistedSource.video(fileArg, looping));
+            reply.send(messages.sourceSetVideo(screen.id(), fileArg));
+        } catch (SourceRefusedException refused) {
+            logger.log(
+                    System.Logger.Level.DEBUG,
+                    "Refused video path for screen {0}: {1}",
+                    LogSanitizer.sanitizeForLog(screen.id()),
+                    LogSanitizer.sanitizeForLog(fileArg));
+            reply.send(messages.sourceFileRefused(refusalReason(refused)));
+        } catch (RuntimeException failure) {
+            logger.log(
+                    System.Logger.Level.WARNING,
+                    "Failed to apply video source for screen " + LogSanitizer.sanitizeForLog(screen.id()),
+                    failure);
+            reply.send(messages.commandError("could not set video source"));
+        }
+    }
+
     private void applyImageSourceOffThread(Screen screen, String fileArg, RenderOptions options, Reply reply) {
         Messages messages = messagesSupplier.get();
 
@@ -496,7 +557,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         if (args.length < 4) {
             actor.reply()
                     .send(messages.usage(
-                            "/vd player <id> <player> <set <image <file>|url <url>> [refresh=...] [options]|clear>"));
+                            "/vd player <id> <player> <set <image <file>|url <url>|video <file>> [options]|clear>"));
             return;
         }
 
@@ -532,13 +593,13 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         if (!"set".equals(action)) {
             actor.reply()
                     .send(messages.usage(
-                            "/vd player <id> <player> <set <image <file>|url <url>> [refresh=...] [options]|clear>"));
+                            "/vd player <id> <player> <set <image <file>|url <url>|video <file>> [options]|clear>"));
             return;
         }
 
         if (args.length < 6) {
             actor.reply()
-                    .send(messages.usage("/vd player <id> <player> set <image <file>|url <url>>"
+                    .send(messages.usage("/vd player <id> <player> set <image <file>|url <url>|video <file>>"
                             + " [refresh=...] [fit=...] [dither=...] [alpha=...]"));
             return;
         }
@@ -546,6 +607,10 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         String type = args[4].toLowerCase(Locale.ROOT);
         if ("url".equals(type)) {
             handlePlayerUrlSource(actor, screen, targetPlayer, playerArg, args, messages);
+            return;
+        }
+        if ("video".equals(type)) {
+            handlePlayerVideoSource(actor, screen, targetPlayer, playerArg, args, messages);
             return;
         }
         if (!"image".equals(type)) {
@@ -633,6 +698,123 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         actor.reply().send(messages.playerSourceSetUrl(screen.id(), playerArg, effectiveTemplate.redacted()));
     }
 
+    private void handlePlayerVideoSource(
+            CommandActor actor, Screen screen, UUID targetPlayer, String playerArg, String[] args, Messages messages) {
+        if (args.length != 6) {
+            actor.reply().send(messages.usage("/vd player <id> <player> set video <file>"));
+            return;
+        }
+
+        String fileArg = args[5];
+        try {
+            MediaPaths.validateRelativePath(fileArg);
+        } catch (SourceRefusedException refused) {
+            logger.log(
+                    System.Logger.Level.DEBUG,
+                    "Refused per-player video path for screen {0}: {1}",
+                    LogSanitizer.sanitizeForLog(screen.id()),
+                    LogSanitizer.sanitizeForLog(fileArg));
+            actor.reply().send(messages.sourceFileRefused(refusalReason(refused)));
+            return;
+        }
+
+        ioExecutor.execute(
+                () -> applyPlayerVideoSourceOffThread(screen, targetPlayer, playerArg, fileArg, actor.reply()));
+    }
+
+    private void applyPlayerVideoSourceOffThread(
+            Screen screen, UUID targetPlayer, String playerArg, String fileArg, Reply reply) {
+        Messages messages = messagesSupplier.get();
+
+        try {
+            Path confined = MediaPaths.confine(mediaRoot, fileArg);
+            screen.setSource(targetPlayer, ContentSource.video(confined));
+            reply.send(messages.playerSourceSetVideo(screen.id(), playerArg, fileArg));
+        } catch (SourceRefusedException refused) {
+            logger.log(
+                    System.Logger.Level.DEBUG,
+                    "Refused per-player video path for screen {0}: {1}",
+                    LogSanitizer.sanitizeForLog(screen.id()),
+                    LogSanitizer.sanitizeForLog(fileArg));
+            reply.send(messages.sourceFileRefused(refusalReason(refused)));
+        } catch (RuntimeException failure) {
+            logger.log(
+                    System.Logger.Level.WARNING,
+                    "Failed to apply per-player video source for screen " + LogSanitizer.sanitizeForLog(screen.id()),
+                    failure);
+            reply.send(messages.commandError("could not set per-player video source"));
+        }
+    }
+
+    private void handlePlay(CommandActor actor, String[] args, Messages messages) {
+        if (!actor.hasPermission(PERM_PLAY)) {
+            actor.reply().send(messages.noPermission(PERM_PLAY));
+            return;
+        }
+        if (args.length != 2) {
+            actor.reply().send(messages.usage("/vd play <id>"));
+            return;
+        }
+
+        Optional<Screen> screenOpt = service.screen(args[1]);
+        if (screenOpt.isEmpty()) {
+            actor.reply().send(messages.screenNotFound(args[1]));
+            return;
+        }
+
+        Screen screen = screenOpt.get();
+        screen.playback().play();
+        actor.reply().send(messages.playbackPlayed(screen.id()));
+    }
+
+    private void handlePause(CommandActor actor, String[] args, Messages messages) {
+        if (!actor.hasPermission(PERM_PAUSE)) {
+            actor.reply().send(messages.noPermission(PERM_PAUSE));
+            return;
+        }
+        if (args.length != 2) {
+            actor.reply().send(messages.usage("/vd pause <id>"));
+            return;
+        }
+
+        Optional<Screen> screenOpt = service.screen(args[1]);
+        if (screenOpt.isEmpty()) {
+            actor.reply().send(messages.screenNotFound(args[1]));
+            return;
+        }
+
+        Screen screen = screenOpt.get();
+        screen.playback().pause();
+        actor.reply().send(messages.playbackPaused(screen.id()));
+    }
+
+    private void handleSeek(CommandActor actor, String[] args, Messages messages) {
+        if (!actor.hasPermission(PERM_SEEK)) {
+            actor.reply().send(messages.noPermission(PERM_SEEK));
+            return;
+        }
+        if (args.length != 3) {
+            actor.reply().send(messages.usage("/vd seek <id> <time>"));
+            return;
+        }
+
+        Optional<Screen> screenOpt = service.screen(args[1]);
+        if (screenOpt.isEmpty()) {
+            actor.reply().send(messages.screenNotFound(args[1]));
+            return;
+        }
+
+        Duration target = ArgumentParsers.parseSeekTime(args[2]);
+        if (target == null) {
+            actor.reply().send(messages.playbackInvalidTime(args[2]));
+            return;
+        }
+
+        Screen screen = screenOpt.get();
+        screen.playback().seek(target);
+        actor.reply().send(messages.playbackSeeked(screen.id(), args[2]));
+    }
+
     private void handleRefresh(CommandActor actor, String[] args, Messages messages) {
         if (!actor.hasPermission(PERM_REFRESH)) {
             actor.reply().send(messages.noPermission(PERM_REFRESH));
@@ -681,7 +863,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         if (args.length == 3) {
             return filterPrefix(SOURCE_TYPES, args[2]);
         }
-        if (args.length == 4 && "image".equalsIgnoreCase(args[2])) {
+        if (args.length == 4 && ("image".equalsIgnoreCase(args[2]) || "video".equalsIgnoreCase(args[2]))) {
             return filterPrefix(mediaIndex.entries(), args[3]);
         }
         if (args.length >= 5 && "image".equalsIgnoreCase(args[2])) {
@@ -689,6 +871,9 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         }
         if (args.length >= 5 && "url".equalsIgnoreCase(args[2])) {
             return filterPrefix(URL_OPTION_SUGGESTIONS, args[args.length - 1]);
+        }
+        if (args.length == 5 && "video".equalsIgnoreCase(args[2])) {
+            return filterPrefix(VIDEO_OPTION_SUGGESTIONS, args[4]);
         }
 
         return List.of();
@@ -707,7 +892,9 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         if (args.length == 5 && "set".equalsIgnoreCase(args[3])) {
             return filterPrefix(SOURCE_TYPES, args[4]);
         }
-        if (args.length == 6 && "set".equalsIgnoreCase(args[3]) && "image".equalsIgnoreCase(args[4])) {
+        if (args.length == 6
+                && "set".equalsIgnoreCase(args[3])
+                && ("image".equalsIgnoreCase(args[4]) || "video".equalsIgnoreCase(args[4]))) {
             return filterPrefix(mediaIndex.entries(), args[5]);
         }
         if (args.length >= 7 && "set".equalsIgnoreCase(args[3]) && "image".equalsIgnoreCase(args[4])) {
@@ -738,6 +925,9 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
             case "source" -> PERM_SOURCE;
             case "player" -> PERM_PLAYER;
             case "refresh" -> PERM_REFRESH;
+            case "play" -> PERM_PLAY;
+            case "pause" -> PERM_PAUSE;
+            case "seek" -> PERM_SEEK;
             case "reload" -> PERM_RELOAD;
             default -> "";
         };

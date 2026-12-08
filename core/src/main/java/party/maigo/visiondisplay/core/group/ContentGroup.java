@@ -83,6 +83,13 @@ public final class ContentGroup {
     private PlaybackState playbackState = PlaybackState.STOPPED;
     private long playbackStartNanos;
     private long playbackPositionNanos;
+    private @Nullable Boolean pendingLoopingOverride;
+    private boolean seekRedrawPending;
+    private volatile PlaybackState publishedState = PlaybackState.STOPPED;
+    private volatile long publishedDurationNanos;
+    private volatile boolean publishedLooping;
+    private volatile long publishedPositionNanos;
+    private volatile long publishedAnchorNanos;
     private volatile long nextDueNanos = Long.MAX_VALUE;
     private volatile long emptySinceNanos;
     private volatile boolean closed;
@@ -408,6 +415,68 @@ public final class ContentGroup {
         schedule();
     }
 
+    /**
+     * Posts a looping flag update for pulled providers.
+     *
+     * @param looping {@code true} to loop continuously, {@code false} to stop at the end
+     */
+    public void postSetLooping(boolean looping) {
+        pendingGroupCommands.add(new SetLooping(looping));
+        schedule();
+    }
+
+    /**
+     * Returns the current published playback state (thread-safe).
+     *
+     * @return current playback state
+     */
+    public PlaybackState playbackState() {
+        return publishedState;
+    }
+
+    /**
+     * Returns the current published media duration in nanoseconds (thread-safe).
+     *
+     * @return duration in nanoseconds, or {@code 0} for static sources
+     */
+    public long playbackDurationNanos() {
+        return publishedDurationNanos;
+    }
+
+    /**
+     * Returns whether looping is currently enabled (thread-safe).
+     *
+     * @return {@code true} if looping
+     */
+    public boolean isPlaybackLooping() {
+        return publishedLooping;
+    }
+
+    /**
+     * Returns the current playback position in nanoseconds at {@code nowNanos} (thread-safe).
+     *
+     * @param nowNanos monotonic timestamp from the engine's {@link Ticker}
+     * @return position in nanoseconds, clamped to duration when non-looping
+     */
+    public long playbackPositionNanos(long nowNanos) {
+        PlaybackState state = publishedState;
+        long basePos = publishedPositionNanos;
+        long duration = publishedDurationNanos;
+
+        if (state != PlaybackState.PLAYING || duration <= 0L) {
+            return duration > 0L ? Math.min(basePos, duration) : 0L;
+        }
+
+        long elapsed = Math.max(0L, nowNanos - publishedAnchorNanos);
+        long raw = basePos + elapsed;
+
+        if (publishedLooping) {
+            return raw % duration;
+        }
+
+        return Math.min(raw, duration);
+    }
+
     /** Triggers a refresh on the current pushed provider, if any. */
     public void postRefresh() {
         pendingGroupCommands.add(new RefreshProvider());
@@ -457,6 +526,7 @@ public final class ContentGroup {
 
     void fail(RuntimeException failure) {
         playbackState = PlaybackState.STOPPED;
+        publishedState = PlaybackState.STOPPED;
         nextDueNanos = Long.MAX_VALUE;
         closeCurrentProvider();
         logger.log(System.Logger.Level.WARNING, "Content group turn failed for screen " + screenId, failure);
@@ -566,6 +636,7 @@ public final class ContentGroup {
             case ProviderFailed failed -> handleProviderFailed(failed.generation(), failed.failure());
             case SetPlaybackState setState -> handleSetPlaybackState(setState.state(), nowNanos);
             case SeekPlayback seek -> handleSeek(seek.positionNanos(), nowNanos);
+            case SetLooping setLooping -> handleSetLooping(setLooping.looping());
             case RefreshProvider ignored -> handleRefresh();
             case DestroyGroup ignored -> handleDestroy();
         }
@@ -583,15 +654,31 @@ public final class ContentGroup {
         switch (newProvider) {
             case PushedFrameProvider pushed -> {
                 playbackState = PlaybackState.STOPPED;
+                playbackPositionNanos = 0L;
+                playbackStartNanos = nowNanos;
+                seekRedrawPending = false;
+                publishedDurationNanos = 0L;
+                publishedLooping = false;
+                publishPlaybackSnapshot();
                 pushed.start(new GroupFrameReceiver(generation));
                 if (viewers.isEmpty()) {
                     pushed.onNoViewers();
                 }
             }
             case PulledFrameProvider pulled -> {
+                if (pendingLoopingOverride != null) {
+                    pulled.setLooping(pendingLoopingOverride);
+                    pendingLoopingOverride = null;
+                }
+
+                publishedDurationNanos = Math.max(0L, pulled.durationNanos());
+                publishedLooping = pulled.isLooping();
                 playbackState = PlaybackState.PLAYING;
                 playbackStartNanos = nowNanos;
                 playbackPositionNanos = 0L;
+                seekRedrawPending = false;
+                publishPlaybackSnapshot();
+
                 if (viewers.isEmpty()) {
                     nextDueNanos = Long.MAX_VALUE;
                     pulled.onNoViewers();
@@ -612,12 +699,23 @@ public final class ContentGroup {
     }
 
     private void handleSetPlaybackState(PlaybackState state, long nowNanos) {
+        if (!(provider instanceof PulledFrameProvider pulled)) {
+            playbackState = PlaybackState.STOPPED;
+            publishPlaybackSnapshot();
+            return;
+        }
+
         if (state == playbackState) {
             return;
         }
 
         if (playbackState == PlaybackState.PLAYING) {
             playbackPositionNanos = currentPlaybackPosition(nowNanos);
+        }
+
+        if (state == PlaybackState.PLAYING && pulled.isEnded()) {
+            playbackPositionNanos = 0L;
+            pulled.seek(0L);
         }
 
         playbackState = state;
@@ -631,10 +729,14 @@ public final class ContentGroup {
         } else {
             nextDueNanos = Long.MAX_VALUE;
         }
+
+        publishPlaybackSnapshot();
     }
 
     private void handleSeek(long positionNanos, long nowNanos) {
-        playbackPositionNanos = positionNanos;
+        long duration = publishedDurationNanos;
+        long clamped = duration > 0L ? Math.min(positionNanos, duration) : 0L;
+        playbackPositionNanos = clamped;
         playbackStartNanos = nowNanos;
         sharedDirty.markAll();
 
@@ -643,12 +745,31 @@ public final class ContentGroup {
         }
 
         if (provider instanceof PulledFrameProvider pulled) {
-            pulled.seek(positionNanos);
+            pulled.seek(clamped);
+            seekRedrawPending = playbackState != PlaybackState.PLAYING;
             if (!viewers.isEmpty() && playbackState == PlaybackState.PLAYING) {
                 nextDueNanos = nowNanos;
                 callbacks.onWakeClock().run();
             }
         }
+
+        publishPlaybackSnapshot();
+    }
+
+    private void handleSetLooping(boolean looping) {
+        if (provider instanceof PulledFrameProvider pulled) {
+            pulled.setLooping(looping);
+            publishedLooping = pulled.isLooping();
+        } else {
+            pendingLoopingOverride = looping;
+            publishedLooping = looping;
+        }
+    }
+
+    private void publishPlaybackSnapshot() {
+        publishedPositionNanos = playbackPositionNanos;
+        publishedAnchorNanos = playbackStartNanos;
+        publishedState = playbackState;
     }
 
     private void handleRefresh() {
@@ -700,8 +821,29 @@ public final class ContentGroup {
             return;
         }
 
-        if (provider instanceof PulledFrameProvider pulled && playbackState == PlaybackState.PLAYING) {
-            applyPulledFrame(pulled, nowNanos);
+        if (provider instanceof PulledFrameProvider pulled) {
+            if (playbackState == PlaybackState.PLAYING) {
+                applyPulledFrame(pulled, nowNanos);
+            } else if (seekRedrawPending) {
+                applyPausedSeekFrame(pulled, nowNanos);
+            }
+        }
+    }
+
+    private void applyPausedSeekFrame(PulledFrameProvider pulled, long nowNanos) {
+        Arrays.fill(frameDirtyScratch, 0L);
+        boolean ready = pulled.advance(playbackPositionNanos, canvas.pixels(), frameDirtyScratch);
+
+        if (!ready) {
+            scheduleNextDue(nowNanos + config.minFrameIntervalNanos());
+            return;
+        }
+
+        seekRedrawPending = false;
+        nextDueNanos = Long.MAX_VALUE;
+
+        if (hasAnyDirtyBit(frameDirtyScratch)) {
+            markDirtyForAllViewers(frameDirtyScratch);
         }
     }
 
@@ -743,7 +885,10 @@ public final class ContentGroup {
         }
 
         if (pulled.isEnded()) {
+            playbackPositionNanos = publishedDurationNanos;
+            playbackStartNanos = nowNanos;
             playbackState = PlaybackState.STOPPED;
+            publishPlaybackSnapshot();
             nextDueNanos = Long.MAX_VALUE;
             callbacks.onPlaybackEnd().run();
             return;
@@ -1029,7 +1174,13 @@ public final class ContentGroup {
     private record LeaveViewer(boolean destroyFrames, boolean notifyLeave) implements ViewerCommand {}
 
     private sealed interface GroupCommand
-            permits ProviderLoaded, ProviderFailed, SetPlaybackState, SeekPlayback, RefreshProvider, DestroyGroup {}
+            permits ProviderLoaded,
+                    ProviderFailed,
+                    SetPlaybackState,
+                    SeekPlayback,
+                    SetLooping,
+                    RefreshProvider,
+                    DestroyGroup {}
 
     private record ProviderLoaded(long generation, FrameProvider provider) implements GroupCommand {}
 
@@ -1038,6 +1189,8 @@ public final class ContentGroup {
     private record SetPlaybackState(PlaybackState state) implements GroupCommand {}
 
     private record SeekPlayback(long positionNanos) implements GroupCommand {}
+
+    private record SetLooping(boolean looping) implements GroupCommand {}
 
     private record RefreshProvider() implements GroupCommand {}
 

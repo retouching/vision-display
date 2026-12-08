@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -47,8 +48,10 @@ import party.maigo.visiondisplay.api.ScreenSpec;
 import party.maigo.visiondisplay.api.ScreenStats;
 import party.maigo.visiondisplay.api.palette.MapPalette;
 import party.maigo.visiondisplay.api.playback.Playback;
+import party.maigo.visiondisplay.api.playback.PlaybackState;
 import party.maigo.visiondisplay.api.source.ContentSource;
 import party.maigo.visiondisplay.api.source.ImageSource;
+import party.maigo.visiondisplay.api.source.VideoSource;
 import party.maigo.visiondisplay.plugin.message.Messages;
 import party.maigo.visiondisplay.plugin.message.MessagesLoader;
 import party.maigo.visiondisplay.plugin.message.Reply;
@@ -64,6 +67,9 @@ final class VisionDisplayCommandTest {
         "list, visiondisplay.command.list",
         "source, visiondisplay.command.source",
         "player, visiondisplay.command.player",
+        "play, visiondisplay.command.play",
+        "pause, visiondisplay.command.pause",
+        "seek, visiondisplay.command.seek",
         "reload, visiondisplay.command.reload"
     })
     void refusesEverySubcommandWithoutPermissionAndHidesTabCompletions(
@@ -253,7 +259,7 @@ final class VisionDisplayCommandTest {
         assertThat(harness.command.tabComplete(perms::contains, new String[] {"player", "hall", "Alice", ""}))
                 .containsExactly("set", "clear");
         assertThat(harness.command.tabComplete(perms::contains, new String[] {"player", "hall", "Alice", "set", ""}))
-                .containsExactly("image", "url");
+                .containsExactly("image", "url", "video");
         assertThat(harness.command.tabComplete(
                         perms::contains, new String[] {"player", "hall", "Alice", "set", "image", "a.png", "fit="}))
                 .contains("fit=fit", "fit=fill", "fit=stretch");
@@ -346,6 +352,65 @@ final class VisionDisplayCommandTest {
         }
     }
 
+    @Test
+    void setsVideoSourceAndControlsPlaybackAndEnforcesPermissions(@TempDir Path tempDir) throws IOException {
+        Path mediaRoot = tempDir.resolve("media");
+        Files.createDirectories(mediaRoot);
+        Files.write(mediaRoot.resolve("intro.vf"), new byte[] {'V', 'D', 'F', 0});
+
+        var service = new FakeScreenService();
+        var storage = new ScreenStorage(tempDir, PluginSettings::defaults, Runnable::run, noopLogger());
+        var command = new VisionDisplayCommand(
+                service::createWithoutOwner,
+                service,
+                storage,
+                mediaRoot,
+                new MediaFileIndex(),
+                PluginSettings::defaults,
+                MessagesLoader::defaults,
+                sender -> new Reply(ignored -> {}),
+                Runnable::run,
+                ignored -> {},
+                name -> Optional.empty(),
+                List::of,
+                noopLogger());
+
+        var geometry = new ScreenGeometry(UUID.randomUUID(), 0, 64, 0, ScreenFacing.NORTH, 2, 2);
+        Screen screen =
+                service.createWithoutOwner(ScreenSpec.builder("stage", geometry).build());
+
+        List<String> replies = new ArrayList<>();
+        CommandActor admin = CommandActor.console(perm -> true, new Reply(replies::add));
+        CommandActor unprivileged = CommandActor.console(perm -> false, new Reply(replies::add));
+
+        command.execute(admin, new String[] {"source", "stage", "video", "intro.vf", "loop=true"});
+        assertThat(screen.source()).isPresent();
+        assertThat(screen.source().orElseThrow()).isInstanceOf(VideoSource.class);
+        assertThat(screen.playback().isLooping()).isTrue();
+
+        // Refuses path traversal on video source (S8).
+        replies.clear();
+        command.execute(admin, new String[] {"source", "stage", "video", "../secret.vf"});
+        assertThat(replies).anyMatch(msg -> msg.contains("refused"));
+
+        // Playback controls: play, pause, seek.
+        command.execute(admin, new String[] {"play", "stage"});
+        assertThat(screen.playback().state()).isEqualTo(PlaybackState.PLAYING);
+
+        command.execute(admin, new String[] {"pause", "stage"});
+        assertThat(screen.playback().state()).isEqualTo(PlaybackState.PAUSED);
+
+        command.execute(admin, new String[] {"seek", "stage", "1:30"});
+        assertThat(screen.playback().position()).isEqualTo(Duration.ofSeconds(90));
+
+        // Permissions enforced (S12).
+        replies.clear();
+        command.execute(unprivileged, new String[] {"play", "stage"});
+        command.execute(unprivileged, new String[] {"pause", "stage"});
+        command.execute(unprivileged, new String[] {"seek", "stage", "10s"});
+        assertThat(replies).hasSize(3).allMatch(msg -> msg.contains("Permission"));
+    }
+
     private static final class FakeScreenService implements ScreenService {
         private final Map<String, FakeScreen> screens = new LinkedHashMap<>();
 
@@ -386,6 +451,7 @@ final class VisionDisplayCommandTest {
         private final ScreenGeometry geometry;
         private final Runnable onRemove;
         private final Map<UUID, ContentSource> playerSources = new LinkedHashMap<>();
+        private final FakePlayback playback = new FakePlayback();
         private @Nullable ContentSource source;
 
         private FakeScreen(String id, ScreenGeometry geometry, Runnable onRemove) {
@@ -437,7 +503,7 @@ final class VisionDisplayCommandTest {
 
         @Override
         public Playback playback() {
-            throw new UnsupportedOperationException("not used in command tests");
+            return playback;
         }
 
         @Override
@@ -453,6 +519,52 @@ final class VisionDisplayCommandTest {
         @Override
         public void remove() {
             onRemove.run();
+        }
+    }
+
+    private static final class FakePlayback implements Playback {
+        private PlaybackState state = PlaybackState.STOPPED;
+        private Duration position = Duration.ZERO;
+        private boolean looping;
+
+        @Override
+        public PlaybackState state() {
+            return state;
+        }
+
+        @Override
+        public Duration position() {
+            return position;
+        }
+
+        @Override
+        public Duration duration() {
+            return Duration.ofSeconds(60);
+        }
+
+        @Override
+        public boolean isLooping() {
+            return looping;
+        }
+
+        @Override
+        public void play() {
+            state = PlaybackState.PLAYING;
+        }
+
+        @Override
+        public void pause() {
+            state = PlaybackState.PAUSED;
+        }
+
+        @Override
+        public void seek(Duration position) {
+            this.position = position;
+        }
+
+        @Override
+        public void setLooping(boolean looping) {
+            this.looping = looping;
         }
     }
 

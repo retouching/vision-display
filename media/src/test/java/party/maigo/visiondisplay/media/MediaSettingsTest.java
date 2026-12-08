@@ -30,6 +30,8 @@ final class MediaSettingsTest {
         assertThat(defaults.maxLocalFileBytes()).isEqualTo(16L * 1024 * 1024);
         assertThat(defaults.mediaThreads()).isEqualTo(2);
         assertThat(defaults.maxCacheBytes()).isEqualTo(256L * 1024 * 1024);
+        assertThat(defaults.maxGifFrames()).isEqualTo(600);
+        assertThat(defaults.maxAnimationMemoryBytes()).isEqualTo(32L * 1024 * 1024);
     }
 
     @Test

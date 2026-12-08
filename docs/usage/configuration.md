@@ -54,8 +54,10 @@ logs a warning and falls back to its default. During `/vd reload`, any invalid k
 | `limits.max-screen-size` | `<columns>x<rows>` | `16x9` | `32x32` | Maximum width and height of a screen in maps. |
 | `limits.max-screens` | Integer | `64` | `512` | Maximum number of concurrent screens (applies on restart). |
 | `limits.max-image-pixels` | Integer | `16000000` | `67108864` | Maximum pixel count (`width * height`) of a source image before decoding (applies on restart). |
-| `limits.max-local-file-bytes` | Byte size (`B`, `KB`, `MB`, `GB`) | `16MB` | `64MB` | Maximum size of a local image file read from `media/` (applies on restart). |
-| `limits.max-total-memory` | Byte size (`B`, `KB`, `MB`, `GB`) | `256MB` | `1024MB` | Maximum memory budget for decoded frames and canvases (applies on restart). |
+| `limits.max-local-file-bytes` | Byte size (`B`, `KB`, `MB`, `GB`) | `16MB` | `64MB` | Maximum size of a local image or GIF file read from `media/` (applies on restart). |
+| `limits.max-gif-frames` | Integer | `600` | `3600` | Maximum number of frames decoded from one animated GIF (applies on restart). |
+| `limits.max-animation-memory` | Byte size (`B`, `KB`, `MB`, `GB`) | `32MB` | `128MB` | Maximum delta byte size kept in memory for one decoded animated GIF (applies on restart). |
+| `limits.max-total-memory` | Byte size (`B`, `KB`, `MB`, `GB`) | `256MB` | `1024MB` | Maximum memory budget for decoded frames, animations and canvases (applies on restart). |
 
 ### `config.yml`: `url` section
 

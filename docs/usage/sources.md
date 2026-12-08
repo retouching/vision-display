@@ -1,22 +1,37 @@
 # Sources
 
-A screen displays one content source at a time: a local image, a remote URL image, or a per-player override. Animated
-GIF playback and `.vf` videos arrive in a later release. Every source is loaded and converted to the Minecraft map
-palette off the server thread so game ticks remain unaffected.
+A screen displays one content source at a time: a local image, an animated GIF, a remote URL image, a `.vf` video, or a
+per-player override. Every source is loaded, decoded and converted to the Minecraft map palette off the server thread so
+game ticks remain unaffected.
 
 ## Requirements
 
 - A screen created with `/vd create` (see [commands.md](commands.md)).
 - The permission `visiondisplay.command.source` for global sources, `visiondisplay.command.player` for per-player
-  overrides, and `visiondisplay.command.refresh` for manual refreshes.
-- For local images, files placed inside `plugins/VisionDisplay/media/`.
+  overrides, `visiondisplay.command.refresh` for manual refreshes, and `visiondisplay.command.play`,
+  `visiondisplay.command.pause` and `visiondisplay.command.seek` for playback controls.
+- For local images, animated GIFs and `.vf` videos, files placed inside `plugins/VisionDisplay/media/`.
 
-## Showing a local image
+## Showing a local image or animated GIF
 
-1. Copy a PNG, JPEG, GIF or WebP file into `plugins/VisionDisplay/media/`, for example `lobby/banner.png`.
+1. Copy a PNG, JPEG, GIF or WebP file into `plugins/VisionDisplay/media/`, for example `lobby/banner.png` or
+   `lobby/spinner.gif`.
 2. Run `/vd source hall image lobby/banner.png fit=fill dither=bayer`.
    The plugin validates that the relative path stays inside `media/`, reads the image type from its bytes, checks its
    dimensions against `limits.max-image-pixels`, converts the colours to the map palette and displays the frame.
+   When a GIF contains multiple frames, the plugin decodes every frame up to `limits.max-gif-frames` and stores only
+   changed 16 by 16 pixel tiles within `limits.max-animation-memory` and `limits.max-total-memory`.
+
+## Showing a `.vf` video
+
+1. Copy a `.vf` file encoded for the screen's exact map dimensions into `plugins/VisionDisplay/media/`, for example
+   `intro.vf`.
+2. Run `/vd source hall video intro.vf loop=true`.
+   The plugin validates the file path inside `media/`, streams and decompresses blocks off the broadcast thread with a
+   bounded read-ahead buffer, and plays the video on the screen.
+3. Run `/vd pause hall`, `/vd seek hall 1:30` or `/vd play hall` to control playback.
+   When a global video has no viewers, no frames are decoded; playback resumes from the preceding key frame when a viewer
+   returns.
 
 ## Showing a remote URL image
 
@@ -46,9 +61,10 @@ Per-player overrides exist in memory only and are never saved to `screens.yml`.
 
 | Source type | Command syntax | Supported formats | Persisted in `screens.yml` |
 |---|---|---|---|
-| Local image | `/vd source <id> image <file> [fit=...] [dither=...] [alpha=...]` | PNG, JPEG, GIF (first frame), WebP | Yes |
+| Local image or GIF | `/vd source <id> image <file> [fit=...] [dither=...] [alpha=...]` | PNG, JPEG, GIF (still and animated), WebP | Yes |
 | Remote URL | `/vd source <id> url <url> [refresh=<dur>] [fit=...] [dither=...] [alpha=...]` | PNG, JPEG, GIF (first frame), WebP | Yes |
-| Per-player override | `/vd player <id> <player> set <image\|url> ...` | Same as global source | No |
+| Local `.vf` video | `/vd source <id> video <file> [loop=true\|false]` | Vision Display Format (`.vf`, version 1) | Yes |
+| Per-player override | `/vd player <id> <player> set <image\|url\|video> ...` | Same as global source | No |
 
 ### URL protections
 
@@ -65,6 +81,6 @@ Per-player overrides exist in memory only and are never saved to `screens.yml`.
 
 | Message | Cause | Fix |
 |---|---|---|
-| `Image file refused: <reason>` | The path is missing, absolute, uses `..` or follows a symbolic link outside `media/`. | Place the file inside `plugins/VisionDisplay/media/` and pass a relative path. |
+| `File refused: <reason>` | The path is missing, absolute, uses `..` or follows a symbolic link outside `media/`. | Place the file inside `plugins/VisionDisplay/media/` and pass a relative path. |
 | `URL refused: <reason>` | The URL uses a disallowed scheme, includes credentials, uses an invalid placeholder or targets a blocked host or address. | Use a valid `http` or `https` URL on an allowed public host, or configure `url.allowed-hosts` in `config.yml`. |
 | `Refresh failed for screen <id>: <reason>` | The remote server returned an error status, timed out, exceeded `url.max-download` or failed security checks. | Check the remote host, response size and timeout settings in `config.yml`. |

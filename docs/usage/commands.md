@@ -42,12 +42,17 @@ files. A screen is a wall of maps in packet-only item frames; no real entities o
 | `/vd create <id> <columns>x<rows>` | `visiondisplay.command.create` | Player | Creates a screen on the targeted block face and saves it to `screens.yml`. |
 | `/vd remove <id>` | `visiondisplay.command.remove` | Any | Removes the screen, destroys its packet item frames and deletes it from `screens.yml`. |
 | `/vd list` | `visiondisplay.command.list` | Any | Lists all registered screens with their size, world and current source. |
-| `/vd source <id> image <file> [options]` | `visiondisplay.command.source` | Any | Sets a global image source from `plugins/VisionDisplay/media/`. |
+| `/vd source <id> image <file> [options]` | `visiondisplay.command.source` | Any | Sets a global still image or animated GIF source from `plugins/VisionDisplay/media/`. |
 | `/vd source <id> url <url> [refresh=<dur>] [options]` | `visiondisplay.command.source` | Any | Sets a global remote URL image source with optional periodic refresh. |
-| `/vd player <id> <player> set image <file> [options]` | `visiondisplay.command.player` | Any | Sets a runtime per-player image override (accepts an online player name or a UUID). |
+| `/vd source <id> video <file> [loop=true\|false]` | `visiondisplay.command.source` | Any | Sets a global `.vf` video source from `plugins/VisionDisplay/media/`. |
+| `/vd player <id> <player> set image <file> [options]` | `visiondisplay.command.player` | Any | Sets a runtime per-player image or animated GIF override (accepts an online player name or a UUID). |
 | `/vd player <id> <player> set url <url> [refresh=<dur>] [options]` | `visiondisplay.command.player` | Any | Sets a runtime per-player URL override, expanding `{uuid}` and `{name}` placeholders. |
+| `/vd player <id> <player> set video <file>` | `visiondisplay.command.player` | Any | Sets a runtime per-player `.vf` video override from `plugins/VisionDisplay/media/`. |
 | `/vd player <id> <player> clear` | `visiondisplay.command.player` | Any | Clears the per-player override and returns the player to the global source. |
 | `/vd refresh <id>` | `visiondisplay.command.refresh` | Any | Triggers an immediate asynchronous refresh of the screen's active sources. |
+| `/vd play <id>` | `visiondisplay.command.play` | Any | Starts or resumes playback of the screen's global video or animated GIF. |
+| `/vd pause <id>` | `visiondisplay.command.pause` | Any | Pauses playback of the screen's global video or animated GIF on the current frame. |
+| `/vd seek <id> <time>` | `visiondisplay.command.seek` | Any | Seeks playback to `<time>` (such as `10s`, `1500ms` or `1:30`). |
 | `/vd reload` | `visiondisplay.command.reload` | Any | Validates and reloads `config.yml` and `messages.yml` together. |
 
 The permission `visiondisplay.admin` grants all subcommand permissions and defaults to operators.
@@ -74,8 +79,9 @@ The permission `visiondisplay.admin` grants all subcommand permissions and defau
 | `Invalid screen id: must be 1 to 32 characters in [A-Za-z0-9_-].` | The identifier contains disallowed characters or exceeds 32 characters. | Choose an identifier using only ASCII letters, digits, `_` and `-`. |
 | `Invalid size: expected <columns>x<rows> within <max>.` | The size syntax is wrong or exceeds `limits.max-screen-size`. | Use `<columns>x<rows>` within the configured limit. |
 | `Look at a block face within 10 blocks to place a screen.` | No solid block face was hit within 10 blocks of the player. | Move closer to the wall and aim directly at a block face. |
-| `Image file refused: <reason>` | The file path is missing, points outside `media/`, uses `..` or follows a symbolic link outside `media/`. | Place the file inside `plugins/VisionDisplay/media/` and pass a relative path. |
+| `File refused: <reason>` | The file path is missing, points outside `media/`, uses `..` or follows a symbolic link outside `media/`. | Place the file inside `plugins/VisionDisplay/media/` and pass a relative path. |
 | `URL refused: <reason>` | The URL uses a disallowed scheme, includes credentials, places a variable in the host or is malformed. | Pass a valid `http` or `https` URL without credentials (see [sources.md](sources.md)). |
 | `Refresh failed for screen <id>: <reason>` | Reloading the source failed because the file or remote URL could not be loaded or was refused. | Verify the source path or remote URL and check `config.yml` limits. |
 | `Player <player> not found.` | The player name does not match an online player and is not a valid UUID. | Pass an online player's exact name or a UUID. |
+| `Invalid time: <time>. Expected a non-negative duration such as 10s, 1500ms or 1:30.` | The seek time argument cannot be parsed as a duration or `mm:ss` timestamp. | Pass a non-negative duration (`ms`, `s`, `m`, `h`) or `mm:ss` timestamp. |
 | `Reload refused; previous configuration and messages kept:` | `config.yml` or `messages.yml` failed validation. | Correct each reported key and run `/vd reload` again. |

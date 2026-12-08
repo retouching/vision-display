@@ -31,6 +31,7 @@ import party.maigo.visiondisplay.api.source.RenderOptions;
 final class ArgumentParsers {
     private static final Pattern SIZE_PATTERN = Pattern.compile("^([0-9]+)[xX]([0-9]+)$");
     private static final Pattern DURATION_PATTERN = Pattern.compile("^([0-9]+)(ms|s|m|h)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CLOCK_TIME_PATTERN = Pattern.compile("^([0-9]+):([0-5][0-9])$");
 
     private ArgumentParsers() {}
 
@@ -43,6 +44,9 @@ final class ArgumentParsers {
             @Nullable RenderOptions options,
             @Nullable Duration refresh,
             @Nullable String invalidToken) {}
+
+    record ParsedVideoOptions(
+            @Nullable Boolean looping, @Nullable String invalidToken) {}
 
     static @Nullable ScreenSize parseSize(String raw, int maxColumns, int maxRows) {
         Matcher matcher = SIZE_PATTERN.matcher(raw);
@@ -159,6 +163,52 @@ final class ArgumentParsers {
         }
 
         return new ParsedUrlOptions(builder.build(), refresh, null);
+    }
+
+    static ParsedVideoOptions parseVideoOptions(String[] args, int fromIndex) {
+        Boolean looping = null;
+
+        for (int i = fromIndex; i < args.length; i++) {
+            String token = args[i];
+            int eq = token.indexOf('=');
+            if (eq <= 0 || eq == token.length() - 1) {
+                return new ParsedVideoOptions(null, token);
+            }
+
+            String key = token.substring(0, eq).toLowerCase(Locale.ROOT);
+            String value = token.substring(eq + 1).toLowerCase(Locale.ROOT);
+
+            if ("loop".equals(key)) {
+                if ("true".equals(value)) {
+                    looping = Boolean.TRUE;
+                } else if ("false".equals(value)) {
+                    looping = Boolean.FALSE;
+                } else {
+                    return new ParsedVideoOptions(null, token);
+                }
+            } else {
+                return new ParsedVideoOptions(null, token);
+            }
+        }
+
+        return new ParsedVideoOptions(looping, null);
+    }
+
+    static @Nullable Duration parseSeekTime(String raw) {
+        String trimmed = raw.trim();
+        Matcher clock = CLOCK_TIME_PATTERN.matcher(trimmed);
+        if (clock.matches()) {
+            try {
+                long minutes = Long.parseLong(clock.group(1));
+                long seconds = Long.parseLong(clock.group(2));
+                long totalSeconds = Math.addExact(Math.multiplyExact(minutes, 60L), seconds);
+                return Duration.ofSeconds(totalSeconds);
+            } catch (ArithmeticException | NumberFormatException overflow) {
+                return null;
+            }
+        }
+
+        return parseDuration(trimmed);
     }
 
     static @Nullable Duration parseDuration(String raw) {

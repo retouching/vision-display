@@ -407,6 +407,27 @@ public final class ScreenStorage {
                             failure);
                 }
             }
+            case PersistedVideoSource video ->
+                ioExecutor.execute(() -> {
+                    try {
+                        Path confined = MediaPaths.confine(mediaRoot, video.file());
+                        screen.setSource(ContentSource.video(confined));
+                        if (video.looping() != null) {
+                            screen.playback().setLooping(video.looping());
+                        }
+                    } catch (SourceRefusedException refused) {
+                        logger.log(
+                                System.Logger.Level.WARNING,
+                                "Restored screen {0} video refused: {1}",
+                                LogSanitizer.sanitizeForLog(screen.id()),
+                                LogSanitizer.sanitizeForLog(video.file()));
+                    } catch (RuntimeException failure) {
+                        logger.log(
+                                System.Logger.Level.WARNING,
+                                "Could not restore video source for screen " + LogSanitizer.sanitizeForLog(screen.id()),
+                                failure);
+                    }
+                });
         }
     }
 
@@ -509,6 +530,13 @@ public final class ScreenStorage {
                 section.set("dither", url.ditherMode().name().toLowerCase(Locale.ROOT));
                 section.set("alpha", url.alphaThreshold());
             }
+            case PersistedVideoSource video -> {
+                section.set("type", "video");
+                section.set("file", video.file());
+                if (video.looping() != null) {
+                    section.set("loop", video.looping());
+                }
+            }
         }
     }
 
@@ -581,6 +609,10 @@ public final class ScreenStorage {
             return null;
         }
 
+        if ("video".equalsIgnoreCase(type)) {
+            return parseVideoSource(safeId, sourceSec);
+        }
+
         FitMode fit = parseFit(sourceSec.getString("fit"));
         DitherMode dither = parseDither(sourceSec.getString("dither"));
         Integer alpha = sourceSec.contains("alpha")
@@ -601,6 +633,34 @@ public final class ScreenStorage {
 
         logger.log(System.Logger.Level.WARNING, "screens.yml: screen \"{0}\" unsupported source type", safeId);
         return null;
+    }
+
+    private @Nullable PersistedSource parseVideoSource(String safeId, ConfigurationSection sourceSec) {
+        String file = sourceSec.getString("file");
+        if (file == null) {
+            logger.log(System.Logger.Level.WARNING, "screens.yml: screen \"{0}\" missing video file", safeId);
+            return null;
+        }
+
+        try {
+            MediaPaths.validateRelativePath(file);
+        } catch (SourceRefusedException refused) {
+            logger.log(System.Logger.Level.WARNING, "screens.yml: screen \"{0}\" invalid media path", safeId);
+            return null;
+        }
+
+        Boolean looping = null;
+        if (sourceSec.contains("loop")) {
+            Object rawLoop = sourceSec.get("loop");
+            if (rawLoop instanceof Boolean flag) {
+                looping = flag;
+            } else {
+                logger.log(System.Logger.Level.WARNING, "screens.yml: screen \"{0}\" invalid video loop flag", safeId);
+                return null;
+            }
+        }
+
+        return new PersistedVideoSource(file, looping);
     }
 
     private @Nullable PersistedSource parseImageSource(

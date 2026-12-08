@@ -13,6 +13,8 @@ limits:
   max-screens: 64
   max-image-pixels: 16000000
   max-local-file-bytes: 16MB
+  max-gif-frames: 600
+  max-animation-memory: 32MB
   max-total-memory: 256MB
 
 url:
