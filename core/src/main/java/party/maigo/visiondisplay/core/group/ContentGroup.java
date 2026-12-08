@@ -28,6 +28,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.jspecify.annotations.Nullable;
+import party.maigo.visiondisplay.api.exception.VisionDisplayException;
 import party.maigo.visiondisplay.api.playback.PlaybackState;
 import party.maigo.visiondisplay.core.canvas.Canvas;
 import party.maigo.visiondisplay.core.geometry.ScreenLayout;
@@ -63,6 +64,7 @@ public final class ContentGroup {
     private final GroupConfig config;
     private final Transport transport;
     private final GlobalByteBudget globalBudget;
+    private final Ticker ticker;
     private final GroupCallbacks callbacks;
     private final System.Logger logger;
     private final GroupCounters counters;
@@ -93,6 +95,7 @@ public final class ContentGroup {
     private volatile long nextDueNanos = Long.MAX_VALUE;
     private volatile long emptySinceNanos;
     private volatile boolean closed;
+    private volatile @Nullable TurnSampler activeSampler;
 
     /**
      * Creates a content group for {@code resolvedSource} on {@code screenId}.
@@ -125,9 +128,9 @@ public final class ContentGroup {
         this.config = Objects.requireNonNull(config, "config");
         this.transport = Objects.requireNonNull(transport, "transport");
         this.globalBudget = Objects.requireNonNull(globalBudget, "globalBudget");
+        this.ticker = Objects.requireNonNull(ticker, "ticker");
         this.callbacks = Objects.requireNonNull(callbacks, "callbacks");
         this.logger = Objects.requireNonNull(logger, "logger");
-        Objects.requireNonNull(ticker, "ticker");
         Objects.requireNonNull(broadcastExecutor, "broadcastExecutor");
 
         long nowNanos = ticker.nanos();
@@ -248,6 +251,15 @@ public final class ContentGroup {
         if (!closed) {
             groupTurn.schedule();
         }
+    }
+
+    /**
+     * Attaches or detaches a {@link TurnSampler} to record broadcast turn durations (P3).
+     *
+     * @param sampler the sampler to attach, or {@code null} to stop sampling
+     */
+    public void setTurnSampler(@Nullable TurnSampler sampler) {
+        this.activeSampler = sampler;
     }
 
     /**
@@ -507,21 +519,29 @@ public final class ContentGroup {
             return;
         }
 
-        drainViewerCommands(nowNanos);
-        drainGroupCommands(nowNanos);
+        TurnSampler sampler = activeSampler;
 
-        if (closed) {
-            return;
+        try {
+            drainViewerCommands(nowNanos);
+            drainGroupCommands(nowNanos);
+
+            if (closed) {
+                return;
+            }
+
+            if (viewers.isEmpty()) {
+                handleEmptyGroup(nowNanos);
+                return;
+            }
+
+            applyIncomingFrame(nowNanos);
+            deliverToViewers(nowNanos);
+            publishViewerCounts();
+        } finally {
+            if (sampler != null) {
+                sampler.record(Math.max(0L, ticker.nanos() - nowNanos));
+            }
         }
-
-        if (viewers.isEmpty()) {
-            handleEmptyGroup(nowNanos);
-            return;
-        }
-
-        applyIncomingFrame(nowNanos);
-        deliverToViewers(nowNanos);
-        publishViewerCounts();
     }
 
     void fail(RuntimeException failure) {
@@ -695,6 +715,14 @@ public final class ContentGroup {
             return;
         }
 
+        String reason = failure instanceof VisionDisplayException && failure.getMessage() != null
+                ? failure.getMessage()
+                : failure.getClass().getSimpleName();
+        logger.log(
+                System.Logger.Level.WARNING,
+                "Source load failed for screen {0}: {1}",
+                sanitizeForLog(screenId),
+                sanitizeForLog(reason));
         callbacks.onSourceError().accept(resolvedSource.source(), failure);
     }
 
@@ -1143,6 +1171,19 @@ public final class ContentGroup {
         }
 
         return false;
+    }
+
+    private static String sanitizeForLog(String value) {
+        var out = new StringBuilder(value.length());
+
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (!Character.isISOControl(ch)) {
+                out.append(ch);
+            }
+        }
+
+        return out.toString();
     }
 
     private final class GroupFrameReceiver implements FrameReceiver {

@@ -19,8 +19,10 @@ package party.maigo.visiondisplay.core.group;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.file.Path;
+import java.text.MessageFormat;
 import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
@@ -34,6 +36,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import party.maigo.visiondisplay.api.ScreenFacing;
 import party.maigo.visiondisplay.api.ScreenGeometry;
+import party.maigo.visiondisplay.api.exception.SourceRefusedException;
 import party.maigo.visiondisplay.api.source.ContentSource;
 import party.maigo.visiondisplay.core.canvas.Canvas;
 import party.maigo.visiondisplay.core.canvas.FrameFixtures;
@@ -588,6 +591,134 @@ final class ContentGroupTest {
         assertThat(catchUp).isNotEmpty();
         assertThat(catchUp).allSatisfy(patch -> assertThat(patch.indices()).containsOnly(lastColor));
         assertThat(transport.openPreparedCount()).isZero();
+    }
+
+    @Test
+    void logsSanitizedWarningWhenProviderFails() {
+        var ticker = new ManualTicker();
+        var transport = new FakeTransport();
+        var listener = new RecordingEngineListener();
+        List<String> loggedMessages = new ArrayList<>();
+        List<String> loggedArguments = new ArrayList<>();
+        List<Throwable> loggedThrowables = new ArrayList<>();
+        System.Logger capturingLogger = new System.Logger() {
+            @Override
+            public String getName() {
+                return "test";
+            }
+
+            @Override
+            public boolean isLoggable(Level level) {
+                return true;
+            }
+
+            @Override
+            public void log(
+                    Level level, @Nullable ResourceBundle bundle, @Nullable String msg, @Nullable Throwable thrown) {
+                if (level == Level.WARNING) {
+                    if (msg != null) {
+                        loggedMessages.add(msg);
+                    }
+                    if (thrown != null) {
+                        loggedThrowables.add(thrown);
+                    }
+                }
+            }
+
+            @Override
+            public void log(
+                    Level level, @Nullable ResourceBundle bundle, @Nullable String format, @Nullable Object... params) {
+                if (level != Level.WARNING) {
+                    return;
+                }
+
+                if (params != null) {
+                    for (Object param : params) {
+                        if (param instanceof Throwable thrown) {
+                            loggedThrowables.add(thrown);
+                        }
+                        loggedArguments.add(String.valueOf(param));
+                    }
+                }
+
+                if (format != null) {
+                    loggedMessages.add(
+                            params != null && params.length > 0 ? MessageFormat.format(format, params) : format);
+                }
+            }
+        };
+        var globalBudget = new GlobalByteBudget(EngineSettings.defaults().bandwidthTotalBytes(), ticker.nanos());
+        var config = new GroupConfig(
+                EngineSettings.defaults().maxFps(),
+                EngineSettings.defaults().bandwidthPerViewerBytes(),
+                EngineSettings.defaults().groupGrace());
+        var callbacks = new GroupCallbacks(
+                viewerId -> listener.onViewerEnter("screen\r\nforged", viewerId),
+                viewerId -> listener.onViewerLeave("screen\r\nforged", viewerId),
+                (source, failure) -> listener.onSourceError("screen\r\nforged", source, failure),
+                () -> listener.onPlaybackEnd("screen\r\nforged"),
+                () -> {});
+        var group = new ContentGroup(
+                "screen\r\nforged",
+                layout(1, 1),
+                ResolvedSource.of(SOURCE),
+                config,
+                transport,
+                globalBudget,
+                ticker,
+                callbacks,
+                capturingLogger,
+                Runnable::run);
+        var domainFailure = new SourceRefusedException("budget exceeded\n[INFO] forged\u001b[31m");
+        var foreignFailure = new IllegalStateException("https://example.test/image.png?token=secret");
+
+        group.postProviderFailed(group.generation(), domainFailure);
+        group.postProviderFailed(group.generation(), foreignFailure);
+
+        assertThat(loggedMessages)
+                .containsExactly(
+                        "Source load failed for screen screenforged: budget exceeded[INFO] forged[31m",
+                        "Source load failed for screen screenforged: IllegalStateException");
+        assertThat(loggedMessages).allSatisfy(message -> assertThat(message).doesNotContain("secret", "\n", "\r"));
+        assertThat(loggedArguments)
+                .isNotEmpty()
+                .allSatisfy(argument -> assertThat(argument).doesNotContain("secret", "\n", "\r"));
+        assertThat(loggedThrowables).isEmpty();
+        assertThat(listener.errors()).hasSize(2);
+        assertThat(listener.errors().getFirst().failure()).isSameAs(domainFailure);
+        assertThat(listener.errors().get(1).failure()).isSameAs(foreignFailure);
+    }
+
+    @Test
+    void recordsTurnDurationsOnlyWhileTurnSamplerIsAttached() {
+        var ticker = new ManualTicker();
+        var transport = new FakeTransport();
+        var listener = new RecordingEngineListener();
+        ContentGroup group =
+                newGroup(layout(1, 1), EngineSettings.defaults(), transport, ticker, listener, Runnable::run);
+        var sampler = new TurnSampler();
+
+        group.postViewerEnter(VIEWER_A, ViewerStatus.ACTIVE);
+        assertThat(sampler.snapshot().sampleCount()).isZero();
+
+        group.setTurnSampler(sampler);
+        group.postProviderLoaded(group.generation(), new PushedFrameProvider() {
+            @Override
+            public void start(FrameReceiver receiver) {
+                ticker.advance(Duration.ofNanos(250_000L));
+            }
+
+            @Override
+            public void close() {}
+        });
+
+        assertThat(sampler.snapshot().sampleCount()).isEqualTo(1);
+        assertThat(sampler.snapshot().medianNanos()).isEqualTo(250_000L);
+
+        group.setTurnSampler(null);
+        group.postPushedFrame(group.generation(), new IndexedFrame(1, 1, FrameFixtures.solid(1, COLOR_A)));
+
+        assertThat(sampler.snapshot().sampleCount()).isEqualTo(1);
     }
 
     private static ContentGroup newGroup(

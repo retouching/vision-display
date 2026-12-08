@@ -34,6 +34,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.jspecify.annotations.Nullable;
 import party.maigo.visiondisplay.api.ScreenGeometry;
 import party.maigo.visiondisplay.api.ScreenSpec;
@@ -50,6 +51,7 @@ import party.maigo.visiondisplay.core.group.GroupCallbacks;
 import party.maigo.visiondisplay.core.group.GroupConfig;
 import party.maigo.visiondisplay.core.group.GroupCounters;
 import party.maigo.visiondisplay.core.group.ResolvedSource;
+import party.maigo.visiondisplay.core.group.TurnSampler;
 import party.maigo.visiondisplay.core.provider.FrameProvider;
 import party.maigo.visiondisplay.core.provider.ResolverRegistry;
 import party.maigo.visiondisplay.core.provider.SourceContext;
@@ -228,10 +230,12 @@ public final class Engine {
 
             screen.viewerAssignments.clear();
             screen.playerSources.clear();
+            screen.activeSampler.set(null);
 
             for (ResolvedSource key : List.copyOf(screen.groups.keySet())) {
                 ContentGroup group = screen.groups.remove(key);
                 if (group != null) {
+                    group.setTurnSampler(null);
                     releaseCanvasMemory(group);
                     remainingGroups.add(group);
                 }
@@ -400,10 +404,12 @@ public final class Engine {
 
         screen.viewerAssignments.clear();
         screen.playerSources.clear();
+        screen.activeSampler.set(null);
 
         for (ResolvedSource key : List.copyOf(screen.groups.keySet())) {
             ContentGroup group = screen.groups.remove(key);
             if (group != null) {
+                group.setTurnSampler(null);
                 releaseCanvasMemory(group);
                 pendingDestroys.add(group);
                 group.postDestroy();
@@ -776,6 +782,82 @@ public final class Engine {
                 .build();
     }
 
+    /**
+     * Returns the cumulative pulled-provider underruns aggregated across all active content groups of {@code screenId}.
+     *
+     * @param screenId the screen identifier (case-insensitive)
+     * @return the accumulated underrun count, or {@code 0} if no such screen exists
+     */
+    public long underruns(String screenId) {
+        Objects.requireNonNull(screenId, "screenId");
+        EngineScreen screen = screens.get(normalizeId(screenId));
+        if (screen == null) {
+            return 0L;
+        }
+
+        long total = 0L;
+
+        for (ContentGroup group : screen.groups.values()) {
+            if (group.isClosed()) {
+                continue;
+            }
+
+            total += group.counters().underruns();
+        }
+
+        return total;
+    }
+
+    /**
+     * Attaches a {@link TurnSampler} to every current and future content group of {@code screenId}.
+     *
+     * <p>At most one sampler may be active per screen at a time.
+     *
+     * @param screenId the screen identifier (case-insensitive)
+     * @param sampler the sampler to attach
+     * @return {@code true} if the sampler was attached, or {@code false} if another sampler is already active
+     * @throws IllegalArgumentException if no screen with {@code screenId} exists
+     */
+    public boolean attachTurnSampler(String screenId, TurnSampler sampler) {
+        Objects.requireNonNull(screenId, "screenId");
+        Objects.requireNonNull(sampler, "sampler");
+        EngineScreen screen = requireScreen(screenId);
+
+        if (!screen.activeSampler.compareAndSet(null, sampler)) {
+            return false;
+        }
+
+        for (ContentGroup group : screen.groups.values()) {
+            if (!group.isClosed()) {
+                group.setTurnSampler(sampler);
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Detaches {@code sampler} from {@code screenId} and all of its content groups if it is currently attached.
+     *
+     * <p>Calling this method after the screen has been removed or with a non-matching sampler is a no-op.
+     *
+     * @param screenId the screen identifier (case-insensitive)
+     * @param sampler the sampler previously passed to {@link #attachTurnSampler(String, TurnSampler)}
+     */
+    public void detachTurnSampler(String screenId, TurnSampler sampler) {
+        Objects.requireNonNull(screenId, "screenId");
+        Objects.requireNonNull(sampler, "sampler");
+        EngineScreen screen = screens.get(normalizeId(screenId));
+
+        if (screen == null || !screen.activeSampler.compareAndSet(sampler, null)) {
+            return;
+        }
+
+        for (ContentGroup group : screen.groups.values()) {
+            group.setTurnSampler(null);
+        }
+    }
+
     long tickOnce() {
         pendingDestroys.removeIf(ContentGroup::isClosed);
         long nowNanos = ticker.nanos();
@@ -967,6 +1049,10 @@ public final class Engine {
                     broadcastExecutor);
 
             long initialGeneration = candidate.generation();
+            TurnSampler initialSampler = screen.activeSampler.get();
+            if (initialSampler != null) {
+                candidate.setTurnSampler(initialSampler);
+            }
 
             boolean inserted;
             if (existing == null) {
@@ -976,6 +1062,11 @@ public final class Engine {
             }
 
             if (inserted) {
+                TurnSampler currentSampler = screen.activeSampler.get();
+                if (currentSampler != initialSampler) {
+                    candidate.setTurnSampler(currentSampler);
+                }
+
                 Boolean override = screen.loopingOverride;
                 if (override != null && resolved.equals(screen.globalSource)) {
                     candidate.postSetLooping(override);
@@ -1090,6 +1181,7 @@ public final class Engine {
         private final Map<UUID, ResolvedSource> playerSources = new ConcurrentHashMap<>();
         private final Map<ResolvedSource, ContentGroup> groups = new ConcurrentHashMap<>();
         private final Map<UUID, ViewerAssignment> viewerAssignments = new ConcurrentHashMap<>();
+        private final AtomicReference<@Nullable TurnSampler> activeSampler = new AtomicReference<>();
         private volatile @Nullable ResolvedSource globalSource;
         private volatile @Nullable Boolean loopingOverride;
 

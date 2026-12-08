@@ -40,6 +40,7 @@ import party.maigo.visiondisplay.api.source.RenderOptions;
 import party.maigo.visiondisplay.api.source.UrlSource;
 import party.maigo.visiondisplay.api.source.UrlTemplate;
 import party.maigo.visiondisplay.core.canvas.FrameFixtures;
+import party.maigo.visiondisplay.core.group.TurnSampler;
 import party.maigo.visiondisplay.core.palette.CoreMapPalette;
 import party.maigo.visiondisplay.core.provider.FrameProvider;
 import party.maigo.visiondisplay.core.provider.FrameReceiver;
@@ -777,6 +778,131 @@ final class EngineTest {
         assertThat(engine.playbackSnapshot("vid").state()).isEqualTo(PlaybackState.PAUSED);
         assertThat(globalAdvances.get()).isEqualTo(globalBefore);
         assertThat(overrideAdvances.get()).isGreaterThan(overrideBefore);
+    }
+
+    @Test
+    void attachesTurnSamplerToExistingAndFutureGroupsAndDetachesCleanly() {
+        var ticker = new ManualTicker();
+        var transport = new FakeTransport();
+        var listener = new RecordingEngineListener();
+        Engine engine = directEngine(EngineSettings.defaults(), transport, ticker, listener);
+        engine.resolvers().register(new SourceResolver() {
+            @Override
+            public boolean supports(ContentSource source) {
+                return source instanceof ImageSource;
+            }
+
+            @Override
+            public CompletableFuture<FrameProvider> resolve(ContentSource source, SourceContext context) {
+                return CompletableFuture.completedFuture(new PushedFrameProvider() {
+                    @Override
+                    public void start(FrameReceiver receiver) {
+                        ticker.advance(Duration.ofNanos(100_000L));
+                        receiver.submit(new IndexedFrame(1, 1, FrameFixtures.solid(1, COLOR_A)));
+                    }
+
+                    @Override
+                    public void close() {}
+                });
+            }
+        });
+
+        engine.createScreen(
+                "owner",
+                ScreenSpec.builder("main", geometry(1, 1))
+                        .initialSource(ContentSource.image(Path.of("a.png")))
+                        .build(),
+                100);
+        engine.onPlayerSample(new PlayerSnapshot(PLAYER_A, "Alice", WORLD, 0.5, 64.5, 10.5));
+
+        var sampler = new TurnSampler();
+        var otherSampler = new TurnSampler();
+
+        assertThat(engine.attachTurnSampler("MAIN", sampler)).isTrue();
+        assertThat(engine.attachTurnSampler("main", otherSampler)).isFalse();
+        assertThatThrownBy(() -> engine.attachTurnSampler("missing", sampler))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        engine.setPlayerSource("main", PLAYER_A, ContentSource.image(Path.of("b.png")))
+                .join();
+
+        int recordedWithSampler = sampler.snapshot().sampleCount();
+        assertThat(recordedWithSampler).isPositive();
+        assertThat(otherSampler.snapshot().sampleCount()).isZero();
+
+        engine.detachTurnSampler("main", otherSampler);
+        engine.refresh("main").join();
+        assertThat(sampler.snapshot().sampleCount()).isGreaterThan(recordedWithSampler);
+
+        engine.detachTurnSampler("main", sampler);
+        int countAfterDetach = sampler.snapshot().sampleCount();
+        engine.refresh("main").join();
+        assertThat(sampler.snapshot().sampleCount()).isEqualTo(countAfterDetach);
+
+        assertThat(engine.attachTurnSampler("main", otherSampler)).isTrue();
+        assertThat(engine.removeScreen("main")).isTrue();
+        engine.detachTurnSampler("main", otherSampler);
+    }
+
+    @Test
+    void aggregatesUnderrunsAcrossActiveGroupsAndReturnsZeroForUnknownScreen() {
+        var ticker = new ManualTicker();
+        var transport = new FakeTransport();
+        var listener = new RecordingEngineListener();
+        Engine engine = directEngine(EngineSettings.defaults(), transport, ticker, listener);
+        var underrunCalls = new AtomicInteger();
+
+        engine.resolvers().register(new SourceResolver() {
+            @Override
+            public boolean supports(ContentSource source) {
+                return source instanceof ImageSource;
+            }
+
+            @Override
+            public CompletableFuture<FrameProvider> resolve(ContentSource source, SourceContext context) {
+                return CompletableFuture.completedFuture(new PulledFrameProvider() {
+                    @Override
+                    public boolean advance(long positionNanos, byte[] canvasPixels, long[] dirtyTileBits) {
+                        underrunCalls.incrementAndGet();
+                        return false;
+                    }
+
+                    @Override
+                    public long nextFrameDelayNanos(long positionNanos) {
+                        return Duration.ofMillis(50).toNanos();
+                    }
+
+                    @Override
+                    public void close() {}
+                });
+            }
+        });
+
+        assertThat(engine.underruns("missing")).isZero();
+
+        engine.createScreen(
+                "owner",
+                ScreenSpec.builder("main", geometry(1, 1))
+                        .initialSource(ContentSource.image(Path.of("global.gif")))
+                        .build(),
+                100);
+        engine.onPlayerSample(new PlayerSnapshot(PLAYER_A, "Alice", WORLD, 0.5, 64.5, 10.5));
+        assertThat(engine.underruns("MAIN")).isEqualTo(underrunCalls.get()).isPositive();
+
+        ticker.advance(Duration.ofMillis(100));
+        engine.tickOnce();
+        int afterSecondTick = underrunCalls.get();
+        assertThat(engine.underruns("main")).isEqualTo(afterSecondTick).isGreaterThanOrEqualTo(2);
+
+        engine.onPlayerSample(new PlayerSnapshot(PLAYER_B, "Bob", WORLD, 1.5, 64.5, 10.5));
+        engine.setPlayerSource("main", PLAYER_B, ContentSource.image(Path.of("override.gif")))
+                .join();
+
+        assertThat(engine.stats("main").contentGroups()).isEqualTo(2);
+        assertThat(engine.underruns("main")).isEqualTo(underrunCalls.get()).isGreaterThan(afterSecondTick);
+
+        assertThat(engine.removeScreen("main")).isTrue();
+        assertThat(engine.underruns("main")).isZero();
     }
 
     private static FrameProvider staticProvider(byte color, AtomicInteger closedCounter) {
