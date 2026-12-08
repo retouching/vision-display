@@ -253,10 +253,66 @@ final class VisionDisplayCommandTest {
         assertThat(harness.command.tabComplete(perms::contains, new String[] {"player", "hall", "Alice", ""}))
                 .containsExactly("set", "clear");
         assertThat(harness.command.tabComplete(perms::contains, new String[] {"player", "hall", "Alice", "set", ""}))
-                .containsExactly("image");
+                .containsExactly("image", "url");
         assertThat(harness.command.tabComplete(
                         perms::contains, new String[] {"player", "hall", "Alice", "set", "image", "a.png", "fit="}))
                 .contains("fit=fit", "fit=fill", "fit=stretch");
+    }
+
+    @Test
+    void setsUrlSourceRedactsQueryAndRefreshesScreen(@TempDir Path tempDir) {
+        var harness = new CommandHarness(tempDir);
+        UUID aliceId = UUID.fromString("00000000-0000-0000-0000-0000000000aa");
+        harness.players.put("Alice", aliceId);
+
+        List<String> sent = new ArrayList<>();
+        var placement = new TargetPlacement(UUID.randomUUID(), "world", 0, 64, 0, ScreenFacing.SOUTH);
+        var actor = CommandActor.player(
+                UUID.randomUUID(),
+                Set.of("visiondisplay.admin")::contains,
+                () -> Optional.of(placement),
+                new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {"create", "hall", "2x2"});
+
+        sent.clear();
+        harness.command.execute(actor, new String[] {
+            "source",
+            "hall",
+            "url",
+            "https://cdn.example.com/banner.png?token=topsecret",
+            "refresh=30s",
+            "fit=fill",
+            "dither=bayer"
+        });
+
+        Screen screen = harness.service.screen("hall").orElseThrow();
+        assertThat(screen.source()).isPresent();
+        assertThat(sent).anyMatch(line -> line.contains("https://cdn.example.com/banner.png"));
+        assertThat(sent).noneMatch(line -> line.contains("topsecret"));
+
+        sent.clear();
+        harness.command.execute(actor, new String[] {
+            "player",
+            "hall",
+            "Alice",
+            "set",
+            "url",
+            "https://cdn.example.com/skin/{name}.png?key=secret2",
+            "refresh=10s"
+        });
+        assertThat(screen.source(aliceId)).isPresent();
+        assertThat(sent).anyMatch(line -> line.contains("https://cdn.example.com/skin/Alice.png"));
+        assertThat(sent).noneMatch(line -> line.contains("secret2"));
+
+        sent.clear();
+        harness.command.execute(actor, new String[] {"refresh", "hall"});
+        assertThat(sent).anyMatch(line -> line.contains("refreshed"));
+
+        List<String> denied = new ArrayList<>();
+        var noPermActor = CommandActor.console(perm -> false, new Reply(denied::add));
+        harness.command.execute(noPermActor, new String[] {"refresh", "hall"});
+        assertThat(denied).anyMatch(line -> line.contains("visiondisplay.command.refresh"));
     }
 
     private static final class CommandHarness {

@@ -12,17 +12,18 @@ is strictly positive with its unit and bounded by a hard ceiling; `0`, negative 
 ## Changing settings
 
 1. Open `plugins/VisionDisplay/config.yml` in a text editor.
-2. Adjust values under `engine` or `limits` within the allowed ranges of the reference table below.
+2. Adjust values under `engine`, `limits` or `url` within the allowed ranges of the reference tables below.
 3. Run `/vd reload` to apply updated messages and settings that take effect immediately (`engine.view-distance`,
-   `engine.update-distance` and `limits.max-screen-size` for newly created or restored screens). Restart the server to
-   apply settings that size thread pools, bandwidth budgets, map identifier ranges or global limits (`engine.max-fps`,
-   `engine.broadcast-threads`, `engine.media-threads`, `engine.bandwidth-per-viewer`, `engine.bandwidth-total`,
-   `engine.map-id-start`, `limits.max-screens`, `limits.max-image-pixels`, `limits.max-local-file-bytes`,
-   `limits.max-total-memory`).
+   `engine.update-distance`, `limits.max-screen-size` for newly created or restored screens, and all `url` settings except
+   `url.connect-timeout`). Restart the server to apply settings that size thread pools, bandwidth budgets, map
+   identifier ranges, HTTP client connect timeout or global limits (`engine.max-fps`, `engine.broadcast-threads`,
+   `engine.media-threads`, `engine.bandwidth-per-viewer`, `engine.bandwidth-total`, `engine.map-id-start`,
+   `limits.max-screens`, `limits.max-image-pixels`, `limits.max-local-file-bytes`, `limits.max-total-memory`,
+   `url.connect-timeout`).
 
-At server startup, an invalid key under `limits` stops the plugin from enabling. An invalid key under `engine` logs a
-warning and falls back to its default. During `/vd reload`, any invalid key in either `config.yml` or `messages.yml`
-refuses the reload and keeps the previous configuration active.
+At server startup, an invalid key under `limits` or `url` stops the plugin from enabling. An invalid key under `engine`
+logs a warning and falls back to its default. During `/vd reload`, any invalid key in either `config.yml` or
+`messages.yml` refuses the reload and keeps the previous configuration active.
 
 ## Customising messages
 
@@ -55,6 +56,31 @@ refuses the reload and keeps the previous configuration active.
 | `limits.max-image-pixels` | Integer | `16000000` | `67108864` | Maximum pixel count (`width * height`) of a source image before decoding (applies on restart). |
 | `limits.max-local-file-bytes` | Byte size (`B`, `KB`, `MB`, `GB`) | `16MB` | `64MB` | Maximum size of a local image file read from `media/` (applies on restart). |
 | `limits.max-total-memory` | Byte size (`B`, `KB`, `MB`, `GB`) | `256MB` | `1024MB` | Maximum memory budget for decoded frames and canvases (applies on restart). |
+
+### `config.yml`: `url` section
+
+| Key | Type | Default | Ceiling | Effect |
+|---|---|---|---|---|
+| `url.max-download` | Byte size (`B`, `KB`, `MB`, `GB`) | `8MB` | `32MB` | Maximum HTTP response body size before the download is cancelled. |
+| `url.connect-timeout` | Duration (`ms`, `s`, `m`, `h`) | `5s` | `30s` | Maximum time allowed to establish an HTTP connection (applies on restart). |
+| `url.timeout` | Duration (`ms`, `s`, `m`, `h`) | `10s` | `60s` | Maximum total time across all redirect hops, headers and response body. |
+| `url.max-redirects` | Integer | `3` | `10` | Maximum number of HTTP redirects followed manually. |
+| `url.max-concurrent` | Integer | `8` | `32` | Maximum simultaneous HTTP downloads across all hosts. |
+| `url.max-concurrent-per-host` | Integer | `2` | `8` | Maximum simultaneous HTTP downloads to a single host. |
+| `url.min-refresh` | Duration (`ms`, `s`, `m`, `h`) | `5s` | `3600s` | Minimum periodic refresh interval; shorter intervals are clamped to this value. |
+| `url.allowed-hosts` | List of exact host names | `[]` | None | When non-empty, restricts public URL downloads to these exact lower-case ASCII host names at every hop. |
+| `url.allowed-internal-hosts` | List of exact host names | `[]` | None | Exact host names permitted to resolve to non-public IP addresses at every hop. |
+
+Setting `url.allowed-hosts` to the exact domains serving screen images is recommended on public servers because it
+protects against hostile DNS answers even if an allowed domain changes records. Entries are matched exactly after IDN
+ASCII conversion, without wildcards, suffixes or ports.
+
+Warning regarding `url.allowed-internal-hosts`: adding a host to `url.allowed-internal-hosts` lifts the private-address
+filter for that exact host alone, allowing Vision Display to connect to loopback, LAN or cloud-internal services on
+that host. Leave this list empty unless an internal image server is operated on purpose, and never add shared or
+untrusted host names. A host listed in `url.allowed-internal-hosts` does not need to be repeated in `url.allowed-hosts`;
+all other checks (HTTP/HTTPS scheme, no credentials, no HTTPS-to-HTTP downgrade, download size, timeout and image
+decoding limits) remain enforced.
 
 ### `screens.yml`
 

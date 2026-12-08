@@ -92,6 +92,27 @@ final class ScreenStorageTest {
     }
 
     @Test
+    void savesAndReloadsUrlSourceAndRedactsQueryInToString(@TempDir Path tempDir) throws IOException {
+        String rawUrl = "https://cdn.example.com/map.png?token=secret-token-99";
+        var logger = noopLogger();
+        var storage = new ScreenStorage(tempDir, PluginSettings::defaults, Runnable::run, logger);
+        var urlSource =
+                new PersistedUrlSource(rawUrl, java.time.Duration.ofSeconds(30), FitMode.FILL, DitherMode.BAYER, 128);
+
+        assertThat(urlSource.toString()).doesNotContain("secret-token-99");
+        assertThat(urlSource.toString()).contains("https://cdn.example.com/map.png");
+
+        storage.recordCreated(
+                new PersistedScreen("board", "world", 1, 64, 2, ScreenFacing.SOUTH, 2, 2, true, urlSource));
+
+        var reloaded = new ScreenStorage(tempDir, PluginSettings::defaults, Runnable::run, logger);
+        reloaded.load();
+
+        assertThat(reloaded.screens()).hasSize(1);
+        assertThat(reloaded.screens().getFirst().source()).isEqualTo(urlSource);
+    }
+
+    @Test
     void keepsThePreviousFileWhenTheWriteFails(@TempDir Path tempDir) throws IOException {
         Path screensFile = tempDir.resolve("screens.yml");
         String original = """

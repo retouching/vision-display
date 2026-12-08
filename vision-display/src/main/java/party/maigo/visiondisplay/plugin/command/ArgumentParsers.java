@@ -16,6 +16,7 @@
 
 package party.maigo.visiondisplay.plugin.command;
 
+import java.time.Duration;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -29,6 +30,7 @@ import party.maigo.visiondisplay.api.source.RenderOptions;
 /** Typed command argument parsers that return {@code null} or a refusal instead of throwing. */
 final class ArgumentParsers {
     private static final Pattern SIZE_PATTERN = Pattern.compile("^([0-9]+)[xX]([0-9]+)$");
+    private static final Pattern DURATION_PATTERN = Pattern.compile("^([0-9]+)(ms|s|m|h)$", Pattern.CASE_INSENSITIVE);
 
     private ArgumentParsers() {}
 
@@ -36,6 +38,11 @@ final class ArgumentParsers {
 
     record ParsedOptions(
             @Nullable RenderOptions options, @Nullable String invalidToken) {}
+
+    record ParsedUrlOptions(
+            @Nullable RenderOptions options,
+            @Nullable Duration refresh,
+            @Nullable String invalidToken) {}
 
     static @Nullable ScreenSize parseSize(String raw, int maxColumns, int maxRows) {
         Matcher matcher = SIZE_PATTERN.matcher(raw);
@@ -99,6 +106,86 @@ final class ArgumentParsers {
         }
 
         return new ParsedOptions(builder.build(), null);
+    }
+
+    static ParsedUrlOptions parseUrlOptions(String[] args, int fromIndex) {
+        RenderOptions.Builder builder = RenderOptions.builder();
+        Duration refresh = Duration.ZERO;
+
+        for (int i = fromIndex; i < args.length; i++) {
+            String token = args[i];
+            int eq = token.indexOf('=');
+            if (eq <= 0 || eq == token.length() - 1) {
+                return new ParsedUrlOptions(null, null, token);
+            }
+
+            String key = token.substring(0, eq).toLowerCase(Locale.ROOT);
+            String rawValue = token.substring(eq + 1);
+            String upperValue = rawValue.toUpperCase(Locale.ROOT);
+
+            switch (key) {
+                case "refresh" -> {
+                    Duration parsed = parseDuration(rawValue);
+                    if (parsed == null) {
+                        return new ParsedUrlOptions(null, null, token);
+                    }
+                    refresh = parsed;
+                }
+                case "fit" -> {
+                    FitMode fit = parseFit(upperValue);
+                    if (fit == null) {
+                        return new ParsedUrlOptions(null, null, token);
+                    }
+                    builder.fitMode(fit);
+                }
+                case "dither" -> {
+                    DitherMode dither = parseDither(upperValue);
+                    if (dither == null) {
+                        return new ParsedUrlOptions(null, null, token);
+                    }
+                    builder.ditherMode(dither);
+                }
+                case "alpha" -> {
+                    Integer alpha = parseAlpha(upperValue);
+                    if (alpha == null) {
+                        return new ParsedUrlOptions(null, null, token);
+                    }
+                    builder.alphaThreshold(alpha);
+                }
+                default -> {
+                    return new ParsedUrlOptions(null, null, token);
+                }
+            }
+        }
+
+        return new ParsedUrlOptions(builder.build(), refresh, null);
+    }
+
+    static @Nullable Duration parseDuration(String raw) {
+        String trimmed = raw.trim();
+        if ("0".equals(trimmed) || "0s".equalsIgnoreCase(trimmed) || "0ms".equalsIgnoreCase(trimmed)) {
+            return Duration.ZERO;
+        }
+
+        Matcher matcher = DURATION_PATTERN.matcher(trimmed);
+        if (!matcher.matches()) {
+            return null;
+        }
+
+        try {
+            long amount = Long.parseLong(matcher.group(1));
+            long multiplier = switch (matcher.group(2).toLowerCase(Locale.ROOT)) {
+                case "ms" -> 1L;
+                case "s" -> 1_000L;
+                case "m" -> 60_000L;
+                case "h" -> 3_600_000L;
+                default -> throw new IllegalStateException("unexpected duration unit");
+            };
+
+            return Duration.ofMillis(Math.multiplyExact(amount, multiplier));
+        } catch (ArithmeticException | NumberFormatException overflow) {
+            return null;
+        }
     }
 
     static @Nullable ScreenFacing toScreenFacing(BlockFace face) {

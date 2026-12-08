@@ -17,12 +17,15 @@
 package party.maigo.visiondisplay.plugin.command;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -48,6 +51,7 @@ import party.maigo.visiondisplay.api.source.CustomSource;
 import party.maigo.visiondisplay.api.source.ImageSource;
 import party.maigo.visiondisplay.api.source.RenderOptions;
 import party.maigo.visiondisplay.api.source.UrlSource;
+import party.maigo.visiondisplay.api.source.UrlTemplate;
 import party.maigo.visiondisplay.api.source.VideoSource;
 import party.maigo.visiondisplay.plugin.message.LogSanitizer;
 import party.maigo.visiondisplay.plugin.message.Messages;
@@ -73,13 +77,26 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
     private static final String PERM_LIST = "visiondisplay.command.list";
     private static final String PERM_SOURCE = "visiondisplay.command.source";
     private static final String PERM_PLAYER = "visiondisplay.command.player";
+    private static final String PERM_REFRESH = "visiondisplay.command.refresh";
     private static final String PERM_RELOAD = "visiondisplay.command.reload";
 
-    private static final String ROOT_USAGE = "/vd <create|remove|list|source|player|reload>";
+    private static final String ROOT_USAGE = "/vd <create|remove|list|source|player|refresh|reload>";
     private static final double TARGET_RANGE_BLOCKS = 10.0;
-    private static final List<String> SUBCOMMANDS = List.of("create", "remove", "list", "source", "player", "reload");
+    private static final List<String> SUBCOMMANDS =
+            List.of("create", "remove", "list", "source", "player", "refresh", "reload");
+    private static final List<String> SOURCE_TYPES = List.of("image", "url");
     private static final List<String> PLAYER_ACTIONS = List.of("set", "clear");
     private static final List<String> OPTION_SUGGESTIONS = List.of(
+            "fit=fit",
+            "fit=fill",
+            "fit=stretch",
+            "dither=none",
+            "dither=bayer",
+            "dither=blue_noise",
+            "dither=floyd_steinberg",
+            "alpha=128");
+    private static final List<String> URL_OPTION_SUGGESTIONS = List.of(
+            "refresh=30s",
             "fit=fit",
             "fit=fill",
             "fit=stretch",
@@ -183,6 +200,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
                 case "list" -> handleList(actor, messages);
                 case "source" -> handleSource(actor, args, messages);
                 case "player" -> handlePlayer(actor, args, messages);
+                case "refresh" -> handleRefresh(actor, args, messages);
                 case "reload" -> handleReload(actor, messages);
                 default -> actor.reply().send(messages.unknownSubcommand(args[0], ROOT_USAGE));
             }
@@ -217,7 +235,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         }
 
         return switch (sub) {
-            case "remove" -> args.length == 2 ? filterPrefix(screenIds(), args[1]) : List.of();
+            case "remove", "refresh" -> args.length == 2 ? filterPrefix(screenIds(), args[1]) : List.of();
             case "source" -> completeSource(args);
             case "player" -> completePlayer(args);
             default -> List.of();
@@ -367,7 +385,10 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
             return;
         }
         if (args.length < 4) {
-            actor.reply().send(messages.usage("/vd source <id> image <file> [fit=...] [dither=...] [alpha=...]"));
+            actor.reply()
+                    .send(
+                            messages.usage(
+                                    "/vd source <id> <image <file>|url <url>> [refresh=...] [fit=...] [dither=...] [alpha=...]"));
             return;
         }
 
@@ -378,7 +399,13 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
             return;
         }
 
+        Screen screen = screenOpt.get();
         String type = args[2].toLowerCase(Locale.ROOT);
+
+        if ("url".equals(type)) {
+            handleUrlSource(actor, screen, args, messages);
+            return;
+        }
         if (!"image".equals(type)) {
             actor.reply().send(messages.sourceUnsupportedType(args[2]));
             return;
@@ -405,10 +432,36 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
             return;
         }
 
-        Screen screen = screenOpt.get();
         RenderOptions options = parsedOptions.options();
 
         ioExecutor.execute(() -> applyImageSourceOffThread(screen, fileArg, options, actor.reply()));
+    }
+
+    private void handleUrlSource(CommandActor actor, Screen screen, String[] args, Messages messages) {
+        UrlTemplate template;
+        try {
+            template = UrlTemplate.parse(args[3]);
+        } catch (SourceRefusedException refused) {
+            logger.log(
+                    System.Logger.Level.DEBUG,
+                    "Refused URL source for screen {0}",
+                    LogSanitizer.sanitizeForLog(screen.id()));
+            actor.reply().send(messages.sourceUrlRefused(refusalReason(refused)));
+            return;
+        }
+
+        ArgumentParsers.ParsedUrlOptions parsed = ArgumentParsers.parseUrlOptions(args, 4);
+        if (parsed.options() == null || parsed.refresh() == null) {
+            actor.reply()
+                    .send(messages.sourceInvalidOption(parsed.invalidToken() != null ? parsed.invalidToken() : ""));
+            return;
+        }
+
+        Duration refresh = parsed.refresh();
+        UrlSource urlSource = ContentSource.url(template, refresh, parsed.options());
+        screen.setSource(urlSource);
+        storage.recordSourceUpdated(screen.id(), PersistedSource.url(urlSource));
+        actor.reply().send(messages.sourceSetUrl(screen.id(), template.redacted()));
     }
 
     private void applyImageSourceOffThread(Screen screen, String fileArg, RenderOptions options, Reply reply) {
@@ -441,7 +494,9 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
             return;
         }
         if (args.length < 4) {
-            actor.reply().send(messages.usage("/vd player <id> <player> <set image <file> [options]|clear>"));
+            actor.reply()
+                    .send(messages.usage(
+                            "/vd player <id> <player> <set <image <file>|url <url>> [refresh=...] [options]|clear>"));
             return;
         }
 
@@ -475,18 +530,24 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         }
 
         if (!"set".equals(action)) {
-            actor.reply().send(messages.usage("/vd player <id> <player> <set image <file> [options]|clear>"));
+            actor.reply()
+                    .send(messages.usage(
+                            "/vd player <id> <player> <set <image <file>|url <url>> [refresh=...] [options]|clear>"));
             return;
         }
 
         if (args.length < 6) {
             actor.reply()
-                    .send(messages.usage(
-                            "/vd player <id> <player> set image <file> [fit=...] [dither=...] [alpha=...]"));
+                    .send(messages.usage("/vd player <id> <player> set <image <file>|url <url>>"
+                            + " [refresh=...] [fit=...] [dither=...] [alpha=...]"));
             return;
         }
 
         String type = args[4].toLowerCase(Locale.ROOT);
+        if ("url".equals(type)) {
+            handlePlayerUrlSource(actor, screen, targetPlayer, playerArg, args, messages);
+            return;
+        }
         if (!"image".equals(type)) {
             actor.reply().send(messages.sourceUnsupportedType(args[4]));
             return;
@@ -543,6 +604,66 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         }
     }
 
+    private void handlePlayerUrlSource(
+            CommandActor actor, Screen screen, UUID targetPlayer, String playerArg, String[] args, Messages messages) {
+        UrlTemplate effectiveTemplate;
+        try {
+            UrlTemplate parsed = UrlTemplate.parse(args[5]);
+            effectiveTemplate =
+                    parsed.hasVariables() ? UrlTemplate.parse(parsed.expand(targetPlayer, playerArg)) : parsed;
+        } catch (SourceRefusedException refused) {
+            logger.log(
+                    System.Logger.Level.DEBUG,
+                    "Refused per-player URL source for screen {0}",
+                    LogSanitizer.sanitizeForLog(screen.id()));
+            actor.reply().send(messages.sourceUrlRefused(refusalReason(refused)));
+            return;
+        }
+
+        ArgumentParsers.ParsedUrlOptions parsedOptions = ArgumentParsers.parseUrlOptions(args, 6);
+        if (parsedOptions.options() == null || parsedOptions.refresh() == null) {
+            actor.reply()
+                    .send(messages.sourceInvalidOption(
+                            parsedOptions.invalidToken() != null ? parsedOptions.invalidToken() : ""));
+            return;
+        }
+
+        screen.setSource(
+                targetPlayer, ContentSource.url(effectiveTemplate, parsedOptions.refresh(), parsedOptions.options()));
+        actor.reply().send(messages.playerSourceSetUrl(screen.id(), playerArg, effectiveTemplate.redacted()));
+    }
+
+    private void handleRefresh(CommandActor actor, String[] args, Messages messages) {
+        if (!actor.hasPermission(PERM_REFRESH)) {
+            actor.reply().send(messages.noPermission(PERM_REFRESH));
+            return;
+        }
+        if (args.length != 2) {
+            actor.reply().send(messages.usage("/vd refresh <id>"));
+            return;
+        }
+
+        String id = args[1];
+        Optional<Screen> screenOpt = service.screen(id);
+        if (screenOpt.isEmpty()) {
+            actor.reply().send(messages.screenNotFound(id));
+            return;
+        }
+
+        Screen screen = screenOpt.get();
+        Reply reply = actor.reply();
+        reply.send(messages.refreshStarted(screen.id()));
+
+        CompletableFuture<Void> ignored = screen.refresh().whenComplete((unused, failure) -> {
+            Messages current = messagesSupplier.get();
+            if (failure == null) {
+                reply.send(current.refreshSuccess(screen.id()));
+            } else {
+                reply.send(current.refreshFailed(screen.id(), refreshFailureReason(failure)));
+            }
+        });
+    }
+
     private void handleReload(CommandActor actor, Messages messages) {
         if (!actor.hasPermission(PERM_RELOAD)) {
             actor.reply().send(messages.noPermission(PERM_RELOAD));
@@ -558,13 +679,16 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
             return filterPrefix(screenIds(), args[1]);
         }
         if (args.length == 3) {
-            return filterPrefix(List.of("image"), args[2]);
+            return filterPrefix(SOURCE_TYPES, args[2]);
         }
         if (args.length == 4 && "image".equalsIgnoreCase(args[2])) {
             return filterPrefix(mediaIndex.entries(), args[3]);
         }
         if (args.length >= 5 && "image".equalsIgnoreCase(args[2])) {
             return filterPrefix(OPTION_SUGGESTIONS, args[args.length - 1]);
+        }
+        if (args.length >= 5 && "url".equalsIgnoreCase(args[2])) {
+            return filterPrefix(URL_OPTION_SUGGESTIONS, args[args.length - 1]);
         }
 
         return List.of();
@@ -581,13 +705,16 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
             return filterPrefix(PLAYER_ACTIONS, args[3]);
         }
         if (args.length == 5 && "set".equalsIgnoreCase(args[3])) {
-            return filterPrefix(List.of("image"), args[4]);
+            return filterPrefix(SOURCE_TYPES, args[4]);
         }
         if (args.length == 6 && "set".equalsIgnoreCase(args[3]) && "image".equalsIgnoreCase(args[4])) {
             return filterPrefix(mediaIndex.entries(), args[5]);
         }
         if (args.length >= 7 && "set".equalsIgnoreCase(args[3]) && "image".equalsIgnoreCase(args[4])) {
             return filterPrefix(OPTION_SUGGESTIONS, args[args.length - 1]);
+        }
+        if (args.length >= 7 && "set".equalsIgnoreCase(args[3]) && "url".equalsIgnoreCase(args[4])) {
+            return filterPrefix(URL_OPTION_SUGGESTIONS, args[args.length - 1]);
         }
 
         return List.of();
@@ -610,6 +737,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
             case "list" -> PERM_LIST;
             case "source" -> PERM_SOURCE;
             case "player" -> PERM_PLAYER;
+            case "refresh" -> PERM_REFRESH;
             case "reload" -> PERM_RELOAD;
             default -> "";
         };
@@ -676,6 +804,17 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
     private static String refusalReason(SourceRefusedException refused) {
         String message = refused.getMessage();
 
-        return message != null ? message : "outside the media folder";
+        return message != null ? message : "source refused";
+    }
+
+    private static String refreshFailureReason(Throwable failure) {
+        Throwable unwrapped =
+                failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
+
+        if (unwrapped instanceof VisionDisplayException vdException && vdException.getMessage() != null) {
+            return vdException.getMessage();
+        }
+
+        return "source unreachable";
     }
 }

@@ -20,7 +20,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -34,6 +36,7 @@ import org.jspecify.annotations.Nullable;
 import party.maigo.visiondisplay.core.engine.EngineSettings;
 import party.maigo.visiondisplay.core.viewer.ByteBudget;
 import party.maigo.visiondisplay.media.MediaSettings;
+import party.maigo.visiondisplay.media.url.UrlSettings;
 import party.maigo.visiondisplay.plugin.message.LogSanitizer;
 
 /**
@@ -47,9 +50,11 @@ public final class SettingsLoader {
     private static final long MIN_TOTAL_MEMORY_BYTES = 1024L * 1024;
     private static final Pattern BYTE_SIZE_PATTERN =
             Pattern.compile("^([0-9]+)\\s*(B|KB|MB|GB|KIB|MIB|GIB)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DURATION_PATTERN =
+            Pattern.compile("^([0-9]+)\\s*(ms|s|m|h)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern SCREEN_SIZE_PATTERN = Pattern.compile("^([0-9]+)[xX]([0-9]+)$");
 
-    private static final Set<String> TOP_SECTIONS = Set.of("engine", "limits");
+    private static final Set<String> TOP_SECTIONS = Set.of("engine", "limits", "url");
     private static final Set<String> ENGINE_KEYS = Set.of(
             "max-fps",
             "broadcast-threads",
@@ -61,6 +66,16 @@ public final class SettingsLoader {
             "map-id-start");
     private static final Set<String> LIMITS_KEYS =
             Set.of("max-screen-size", "max-screens", "max-image-pixels", "max-local-file-bytes", "max-total-memory");
+    private static final Set<String> URL_KEYS = Set.of(
+            "max-download",
+            "connect-timeout",
+            "timeout",
+            "max-redirects",
+            "max-concurrent",
+            "max-concurrent-per-host",
+            "min-refresh",
+            "allowed-hosts",
+            "allowed-internal-hosts");
 
     private SettingsLoader() {}
 
@@ -129,6 +144,7 @@ public final class SettingsLoader {
         warnUnknownTopKeys(yaml, warnings);
         ConfigurationSection engineSec = sectionOrError(yaml, "engine", engineErrors);
         ConfigurationSection limitsSec = sectionOrError(yaml, "limits", limitErrors);
+        ConfigurationSection urlSec = sectionOrError(yaml, "url", limitErrors);
 
         int maxFps = readInt(
                 engineSec,
@@ -246,11 +262,16 @@ public final class SettingsLoader {
                 EngineSettings.DEFAULT_MAX_TOTAL_MEMORY_BYTES,
                 limitErrors);
 
+        UrlSettings urlSettings = readUrlSettings(urlSec, limitErrors);
+
         if (engineSec != null) {
             warnUnknownSectionKeys(engineSec, "engine", ENGINE_KEYS, warnings);
         }
         if (limitsSec != null) {
             warnUnknownSectionKeys(limitsSec, "limits", LIMITS_KEYS, warnings);
+        }
+        if (urlSec != null) {
+            warnUnknownSectionKeys(urlSec, "url", URL_KEYS, warnings);
         }
 
         var engineSettings = new EngineSettings(
@@ -265,7 +286,7 @@ public final class SettingsLoader {
                 mapIdStart,
                 EngineSettings.DEFAULT_GROUP_GRACE);
         var mediaSettings = new MediaSettings(maxImagePixels, maxLocalFileBytes, mediaThreads, maxTotalMemory);
-        var settings = new PluginSettings(engineSettings, mediaSettings, viewDistance, updateDistance);
+        var settings = new PluginSettings(engineSettings, mediaSettings, urlSettings, viewDistance, updateDistance);
 
         return new LoadResult(settings, limitErrors, engineErrors, warnings);
     }
@@ -478,6 +499,158 @@ public final class SettingsLoader {
 
     private static String byteRangeDescription(long minBytes, long maxBytes) {
         return "a positive byte size with unit (B, KB, MB, GB) between " + minBytes + "B and " + maxBytes + "B";
+    }
+
+    private static UrlSettings readUrlSettings(@Nullable ConfigurationSection urlSec, List<String> limitErrors) {
+        long maxDownload = readBytes(
+                urlSec,
+                "url.max-download",
+                "max-download",
+                1L,
+                UrlSettings.MAX_DOWNLOAD_CEILING,
+                UrlSettings.DEFAULT_MAX_DOWNLOAD_BYTES,
+                limitErrors);
+        Duration connectTimeout = readDuration(
+                urlSec,
+                "url.connect-timeout",
+                "connect-timeout",
+                UrlSettings.CONNECT_TIMEOUT_CEILING,
+                UrlSettings.DEFAULT_CONNECT_TIMEOUT,
+                limitErrors);
+        Duration timeout = readDuration(
+                urlSec,
+                "url.timeout",
+                "timeout",
+                UrlSettings.TIMEOUT_CEILING,
+                UrlSettings.DEFAULT_TIMEOUT,
+                limitErrors);
+        int maxRedirects = readInt(
+                urlSec,
+                "url.max-redirects",
+                "max-redirects",
+                1,
+                UrlSettings.MAX_REDIRECTS_CEILING,
+                UrlSettings.DEFAULT_MAX_REDIRECTS,
+                limitErrors);
+        int maxConcurrent = readInt(
+                urlSec,
+                "url.max-concurrent",
+                "max-concurrent",
+                1,
+                UrlSettings.MAX_CONCURRENT_CEILING,
+                UrlSettings.DEFAULT_MAX_CONCURRENT,
+                limitErrors);
+        int maxConcurrentPerHost = readInt(
+                urlSec,
+                "url.max-concurrent-per-host",
+                "max-concurrent-per-host",
+                1,
+                UrlSettings.MAX_CONCURRENT_PER_HOST_CEILING,
+                UrlSettings.DEFAULT_MAX_CONCURRENT_PER_HOST,
+                limitErrors);
+        Duration minRefresh = readDuration(
+                urlSec,
+                "url.min-refresh",
+                "min-refresh",
+                UrlSettings.MIN_REFRESH_CEILING,
+                UrlSettings.DEFAULT_MIN_REFRESH,
+                limitErrors);
+        Set<String> allowedHosts = readHostList(urlSec, "url.allowed-hosts", "allowed-hosts", limitErrors);
+        Set<String> allowedInternalHosts =
+                readHostList(urlSec, "url.allowed-internal-hosts", "allowed-internal-hosts", limitErrors);
+
+        return new UrlSettings(
+                maxDownload,
+                connectTimeout,
+                timeout,
+                maxRedirects,
+                maxConcurrent,
+                maxConcurrentPerHost,
+                minRefresh,
+                allowedHosts,
+                allowedInternalHosts);
+    }
+
+    private static Duration readDuration(
+            @Nullable ConfigurationSection section,
+            String fullKey,
+            String key,
+            Duration ceiling,
+            Duration defaultValue,
+            List<String> errors) {
+        if (section == null || !section.contains(key)) {
+            return defaultValue;
+        }
+
+        Object raw = section.get(key);
+        String text = scalarText(raw);
+        if (text == null) {
+            errors.add(formatError(fullKey, durationRangeDescription(ceiling), raw));
+            return defaultValue;
+        }
+
+        Matcher matcher = DURATION_PATTERN.matcher(text);
+        if (!matcher.matches()) {
+            errors.add(formatError(fullKey, durationRangeDescription(ceiling), raw));
+            return defaultValue;
+        }
+
+        try {
+            long amount = Long.parseLong(matcher.group(1));
+            long millis = Math.multiplyExact(amount, durationUnitMillis(matcher.group(2)));
+            if (millis < 1L || millis > ceiling.toMillis()) {
+                errors.add(formatError(fullKey, durationRangeDescription(ceiling), raw));
+                return defaultValue;
+            }
+
+            return Duration.ofMillis(millis);
+        } catch (ArithmeticException | NumberFormatException overflow) {
+            errors.add(formatError(fullKey, durationRangeDescription(ceiling), raw));
+            return defaultValue;
+        }
+    }
+
+    private static Set<String> readHostList(
+            @Nullable ConfigurationSection section, String fullKey, String key, List<String> errors) {
+        if (section == null || !section.contains(key)) {
+            return Set.of();
+        }
+
+        Object raw = section.get(key);
+        if (!(raw instanceof List<?> list)) {
+            errors.add(formatError(fullKey, "a YAML list of exact host names", raw));
+            return Set.of();
+        }
+
+        Set<String> hosts = new LinkedHashSet<>(list.size());
+        for (Object item : list) {
+            if (!(item instanceof String text)) {
+                errors.add(formatError(fullKey, "exact host names without wildcards or ports", item));
+                continue;
+            }
+
+            try {
+                hosts.add(UrlSettings.normalizeHost(text));
+            } catch (IllegalArgumentException invalid) {
+                errors.add(formatError(fullKey, "exact host names without wildcards or ports", text));
+            }
+        }
+
+        return Set.copyOf(hosts);
+    }
+
+    private static long durationUnitMillis(String unit) {
+        return switch (unit.toLowerCase(Locale.ROOT)) {
+            case "ms" -> 1L;
+            case "s" -> 1_000L;
+            case "m" -> 60_000L;
+            case "h" -> 3_600_000L;
+            default -> throw new IllegalStateException("unexpected duration unit: " + unit);
+        };
+    }
+
+    private static String durationRangeDescription(Duration ceiling) {
+        return "a positive duration with unit (ms, s, m, h) up to " + ceiling.toSeconds() + "s";
     }
 
     private static String formatError(String key, String allowed, @Nullable Object raw) {

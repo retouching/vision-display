@@ -18,9 +18,10 @@ package party.maigo.visiondisplay.plugin.storage;
 
 import java.util.Objects;
 import party.maigo.visiondisplay.api.source.RenderOptions;
+import party.maigo.visiondisplay.api.source.UrlSource;
 
 /** Closed set of persisted global content sources written to {@code screens.yml}. */
-public sealed interface PersistedSource permits PersistedImageSource {
+public sealed interface PersistedSource permits PersistedImageSource, PersistedUrlSource {
     /**
      * Creates a persisted image source entry.
      *
@@ -33,5 +34,23 @@ public sealed interface PersistedSource permits PersistedImageSource {
         Objects.requireNonNull(options, "options");
 
         return new PersistedImageSource(file, options.fitMode(), options.ditherMode(), options.alphaThreshold());
+    }
+
+    /**
+     * Creates a persisted URL source entry.
+     *
+     * @param source the validated URL source
+     * @return the persisted URL source
+     */
+    static PersistedSource url(UrlSource source) {
+        Objects.requireNonNull(source, "source");
+        RenderOptions options = source.options();
+
+        return new PersistedUrlSource(
+                source.template().raw(),
+                source.refresh(),
+                options.fitMode(),
+                options.ditherMode(),
+                options.alphaThreshold());
     }
 }

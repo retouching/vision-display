@@ -19,16 +19,19 @@ package party.maigo.visiondisplay.plugin.settings;
 import java.util.Objects;
 import party.maigo.visiondisplay.core.engine.EngineSettings;
 import party.maigo.visiondisplay.media.MediaSettings;
+import party.maigo.visiondisplay.media.url.UrlSettings;
 
 /**
  * Immutable validated plugin settings loaded from {@code config.yml} (L15, S15).
  *
  * @param engine validated core engine settings
  * @param media validated media module settings
+ * @param url validated URL fetcher settings
  * @param viewDistance default screen view distance in blocks ({@code 1..512})
  * @param updateDistance default screen update distance in blocks ({@code 1..viewDistance})
  */
-public record PluginSettings(EngineSettings engine, MediaSettings media, int viewDistance, int updateDistance) {
+public record PluginSettings(
+        EngineSettings engine, MediaSettings media, UrlSettings url, int viewDistance, int updateDistance) {
     /** Default screen view distance in blocks. */
     public static final int DEFAULT_VIEW_DISTANCE = 64;
 
@@ -45,6 +48,7 @@ public record PluginSettings(EngineSettings engine, MediaSettings media, int vie
     public PluginSettings {
         Objects.requireNonNull(engine, "engine");
         Objects.requireNonNull(media, "media");
+        Objects.requireNonNull(url, "url");
 
         if (viewDistance < 1 || viewDistance > VIEW_DISTANCE_CEILING) {
             throw new IllegalArgumentException(
@@ -63,7 +67,11 @@ public record PluginSettings(EngineSettings engine, MediaSettings media, int vie
      */
     public static PluginSettings defaults() {
         return new PluginSettings(
-                EngineSettings.defaults(), MediaSettings.defaults(), DEFAULT_VIEW_DISTANCE, DEFAULT_UPDATE_DISTANCE);
+                EngineSettings.defaults(),
+                MediaSettings.defaults(),
+                UrlSettings.defaults(),
+                DEFAULT_VIEW_DISTANCE,
+                DEFAULT_UPDATE_DISTANCE);
     }
 
     /** Returns the configured maximum screen width in maps. */

@@ -146,6 +146,16 @@ public final class ImageResolver implements SourceResolver {
         return mediaExecutor;
     }
 
+    /**
+     * Returns the shared {@link ImageConverter} so other resolvers reuse the same decoder semaphore and Oklab palette
+     * table cache (P9, S6).
+     *
+     * @return the shared image converter
+     */
+    public ImageConverter converter() {
+        return converter;
+    }
+
     @Override
     public boolean supports(ContentSource source) {
         Objects.requireNonNull(source, "source");

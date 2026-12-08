@@ -46,6 +46,7 @@ import party.maigo.visiondisplay.core.engine.Engine;
 import party.maigo.visiondisplay.core.schedule.Ticker;
 import party.maigo.visiondisplay.media.custom.CustomSourceResolver;
 import party.maigo.visiondisplay.media.file.ImageResolver;
+import party.maigo.visiondisplay.media.url.UrlResolver;
 import party.maigo.visiondisplay.plugin.command.VisionDisplayCommand;
 import party.maigo.visiondisplay.plugin.message.Messages;
 import party.maigo.visiondisplay.plugin.message.MessagesLoader;
@@ -96,6 +97,17 @@ final class StartedPlugin {
             var imageResolver = new ImageResolver(initialSettings.media(), engine.ioExecutor(), ticker, logger);
             engine.resolvers().register(imageResolver);
             stops.addFirst(imageResolver::stop);
+
+            var urlResolver = new UrlResolver(
+                    () -> settingsRef.get().url(),
+                    imageResolver.converter(),
+                    initialSettings.media().maxCacheBytes(),
+                    engine.ioExecutor(),
+                    imageResolver.mediaExecutor(),
+                    ticker,
+                    logger);
+            engine.resolvers().register(urlResolver);
+            stops.addFirst(urlResolver::stop);
 
             var customResolver = new CustomSourceResolver(engine.ioExecutor(), imageResolver.mediaExecutor(), logger);
             engine.resolvers().register(customResolver);

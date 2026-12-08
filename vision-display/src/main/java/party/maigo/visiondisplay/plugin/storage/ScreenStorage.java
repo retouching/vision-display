@@ -27,6 +27,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -55,6 +56,7 @@ import party.maigo.visiondisplay.api.source.ContentSource;
 import party.maigo.visiondisplay.api.source.DitherMode;
 import party.maigo.visiondisplay.api.source.FitMode;
 import party.maigo.visiondisplay.api.source.RenderOptions;
+import party.maigo.visiondisplay.api.source.UrlTemplate;
 import party.maigo.visiondisplay.plugin.message.LogSanitizer;
 import party.maigo.visiondisplay.plugin.settings.PluginSettings;
 
@@ -69,6 +71,8 @@ public final class ScreenStorage {
     private static final String FILE_NAME = "screens.yml";
     private static final String TMP_FILE_NAME = "screens.yml.tmp";
     private static final Pattern SIZE_PATTERN = Pattern.compile("^([0-9]+)[xX]([0-9]+)$");
+    private static final Pattern DURATION_PATTERN =
+            Pattern.compile("^([0-9]+)\\s*(ms|s|m|h)$", Pattern.CASE_INSENSITIVE);
 
     private final Path dataFolder;
     private final Supplier<PluginSettings> settingsSupplier;
@@ -387,6 +391,22 @@ public final class ScreenStorage {
                                 failure);
                     }
                 });
+            case PersistedUrlSource url -> {
+                try {
+                    UrlTemplate template = UrlTemplate.parse(url.url());
+                    screen.setSource(ContentSource.url(template, url.refresh(), url.renderOptions()));
+                } catch (SourceRefusedException refused) {
+                    logger.log(
+                            System.Logger.Level.WARNING,
+                            "Restored screen {0} URL refused",
+                            LogSanitizer.sanitizeForLog(screen.id()));
+                } catch (RuntimeException failure) {
+                    logger.log(
+                            System.Logger.Level.WARNING,
+                            "Could not restore URL source for screen " + LogSanitizer.sanitizeForLog(screen.id()),
+                            failure);
+                }
+            }
         }
     }
 
@@ -479,6 +499,16 @@ public final class ScreenStorage {
                 section.set("dither", image.ditherMode().name().toLowerCase(Locale.ROOT));
                 section.set("alpha", image.alphaThreshold());
             }
+            case PersistedUrlSource url -> {
+                section.set("type", "url");
+                section.set("url", url.url());
+                if (!url.refresh().isZero()) {
+                    section.set("refresh", formatDuration(url.refresh()));
+                }
+                section.set("fit", url.fitMode().name().toLowerCase(Locale.ROOT));
+                section.set("dither", url.ditherMode().name().toLowerCase(Locale.ROOT));
+                section.set("alpha", url.alphaThreshold());
+            }
         }
     }
 
@@ -546,21 +576,8 @@ public final class ScreenStorage {
 
     private @Nullable PersistedSource parseSource(String safeId, ConfigurationSection sourceSec) {
         String type = sourceSec.getString("type");
-        if (!"image".equalsIgnoreCase(type)) {
-            logger.log(System.Logger.Level.WARNING, "screens.yml: screen \"{0}\" unsupported source type", safeId);
-            return null;
-        }
-
-        String file = sourceSec.getString("file");
-        if (file == null) {
-            logger.log(System.Logger.Level.WARNING, "screens.yml: screen \"{0}\" missing image file", safeId);
-            return null;
-        }
-
-        try {
-            MediaPaths.validateRelativePath(file);
-        } catch (SourceRefusedException refused) {
-            logger.log(System.Logger.Level.WARNING, "screens.yml: screen \"{0}\" invalid media path", safeId);
+        if (type == null) {
+            logger.log(System.Logger.Level.WARNING, "screens.yml: screen \"{0}\" missing source type", safeId);
             return null;
         }
 
@@ -575,7 +592,101 @@ public final class ScreenStorage {
             return null;
         }
 
+        if ("image".equalsIgnoreCase(type)) {
+            return parseImageSource(safeId, sourceSec, fit, dither, alpha);
+        }
+        if ("url".equalsIgnoreCase(type)) {
+            return parseUrlSource(safeId, sourceSec, fit, dither, alpha);
+        }
+
+        logger.log(System.Logger.Level.WARNING, "screens.yml: screen \"{0}\" unsupported source type", safeId);
+        return null;
+    }
+
+    private @Nullable PersistedSource parseImageSource(
+            String safeId, ConfigurationSection sourceSec, FitMode fit, DitherMode dither, int alpha) {
+        String file = sourceSec.getString("file");
+        if (file == null) {
+            logger.log(System.Logger.Level.WARNING, "screens.yml: screen \"{0}\" missing image file", safeId);
+            return null;
+        }
+
+        try {
+            MediaPaths.validateRelativePath(file);
+        } catch (SourceRefusedException refused) {
+            logger.log(System.Logger.Level.WARNING, "screens.yml: screen \"{0}\" invalid media path", safeId);
+            return null;
+        }
+
         return new PersistedImageSource(file, fit, dither, alpha);
+    }
+
+    private @Nullable PersistedSource parseUrlSource(
+            String safeId, ConfigurationSection sourceSec, FitMode fit, DitherMode dither, int alpha) {
+        String rawUrl = sourceSec.getString("url");
+        if (rawUrl == null || rawUrl.isBlank()) {
+            logger.log(System.Logger.Level.WARNING, "screens.yml: screen \"{0}\" missing URL", safeId);
+            return null;
+        }
+
+        UrlTemplate template;
+        try {
+            template = UrlTemplate.parse(rawUrl);
+        } catch (SourceRefusedException refused) {
+            logger.log(System.Logger.Level.WARNING, "screens.yml: screen \"{0}\" invalid URL", safeId);
+            return null;
+        }
+
+        Duration refresh = Duration.ZERO;
+        if (sourceSec.contains("refresh")) {
+            refresh = parseDuration(sourceSec.getString("refresh"));
+            if (refresh == null) {
+                logger.log(System.Logger.Level.WARNING, "screens.yml: screen \"{0}\" invalid refresh duration", safeId);
+                return null;
+            }
+        }
+
+        return new PersistedUrlSource(template.raw(), refresh, fit, dither, alpha);
+    }
+
+    private static @Nullable Duration parseDuration(@Nullable String raw) {
+        if (raw == null) {
+            return null;
+        }
+
+        String trimmed = raw.trim();
+        if ("0".equals(trimmed) || "0s".equalsIgnoreCase(trimmed) || "0ms".equalsIgnoreCase(trimmed)) {
+            return Duration.ZERO;
+        }
+
+        Matcher matcher = DURATION_PATTERN.matcher(trimmed);
+        if (!matcher.matches()) {
+            return null;
+        }
+
+        try {
+            long amount = Long.parseLong(matcher.group(1));
+            long multiplier = switch (matcher.group(2).toLowerCase(Locale.ROOT)) {
+                case "ms" -> 1L;
+                case "s" -> 1_000L;
+                case "m" -> 60_000L;
+                case "h" -> 3_600_000L;
+                default -> throw new IllegalStateException("unexpected duration unit");
+            };
+
+            return Duration.ofMillis(Math.multiplyExact(amount, multiplier));
+        } catch (ArithmeticException | NumberFormatException overflow) {
+            return null;
+        }
+    }
+
+    private static String formatDuration(Duration duration) {
+        long millis = duration.toMillis();
+        if (millis % 1_000L == 0L) {
+            return (millis / 1_000L) + "s";
+        }
+
+        return millis + "ms";
     }
 
     private static @Nullable Integer parseIntElement(@Nullable Object raw) {

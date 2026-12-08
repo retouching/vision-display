@@ -43,8 +43,11 @@ files. A screen is a wall of maps in packet-only item frames; no real entities o
 | `/vd remove <id>` | `visiondisplay.command.remove` | Any | Removes the screen, destroys its packet item frames and deletes it from `screens.yml`. |
 | `/vd list` | `visiondisplay.command.list` | Any | Lists all registered screens with their size, world and current source. |
 | `/vd source <id> image <file> [options]` | `visiondisplay.command.source` | Any | Sets a global image source from `plugins/VisionDisplay/media/`. |
+| `/vd source <id> url <url> [refresh=<dur>] [options]` | `visiondisplay.command.source` | Any | Sets a global remote URL image source with optional periodic refresh. |
 | `/vd player <id> <player> set image <file> [options]` | `visiondisplay.command.player` | Any | Sets a runtime per-player image override (accepts an online player name or a UUID). |
+| `/vd player <id> <player> set url <url> [refresh=<dur>] [options]` | `visiondisplay.command.player` | Any | Sets a runtime per-player URL override, expanding `{uuid}` and `{name}` placeholders. |
 | `/vd player <id> <player> clear` | `visiondisplay.command.player` | Any | Clears the per-player override and returns the player to the global source. |
+| `/vd refresh <id>` | `visiondisplay.command.refresh` | Any | Triggers an immediate asynchronous refresh of the screen's active sources. |
 | `/vd reload` | `visiondisplay.command.reload` | Any | Validates and reloads `config.yml` and `messages.yml` together. |
 
 The permission `visiondisplay.admin` grants all subcommand permissions and defaults to operators.
@@ -53,7 +56,9 @@ The permission `visiondisplay.admin` grants all subcommand permissions and defau
 
 - Screen identifiers contain 1 to 32 characters from `[A-Za-z0-9_-]`. Lookups ignore case; display keeps the original
   casing.
-- Optional render arguments for `/vd source <id> image <file>` and `/vd player <id> <player> set image <file>`:
+- Optional arguments for image and URL sources:
+  - `refresh=<duration>` (URL sources only, default `0s` for no periodic refresh): duration with unit (`ms`, `s`, `m`,
+    `h`); values shorter than `url.min-refresh` are clamped (see [sources.md](sources.md)).
   - `fit=fit|fill|stretch` (default `fit`): scales uniformly with transparent bands (`fit`), scales uniformly and
     crops around the centre (`fill`), or stretches to the exact dimensions (`stretch`).
   - `dither=none|bayer|blue_noise|floyd_steinberg` (default `bayer`): selects the dithering algorithm used during map
@@ -70,5 +75,7 @@ The permission `visiondisplay.admin` grants all subcommand permissions and defau
 | `Invalid size: expected <columns>x<rows> within <max>.` | The size syntax is wrong or exceeds `limits.max-screen-size`. | Use `<columns>x<rows>` within the configured limit. |
 | `Look at a block face within 10 blocks to place a screen.` | No solid block face was hit within 10 blocks of the player. | Move closer to the wall and aim directly at a block face. |
 | `Image file refused: <reason>` | The file path is missing, points outside `media/`, uses `..` or follows a symbolic link outside `media/`. | Place the file inside `plugins/VisionDisplay/media/` and pass a relative path. |
+| `URL refused: <reason>` | The URL uses a disallowed scheme, includes credentials, places a variable in the host or is malformed. | Pass a valid `http` or `https` URL without credentials (see [sources.md](sources.md)). |
+| `Refresh failed for screen <id>: <reason>` | Reloading the source failed because the file or remote URL could not be loaded or was refused. | Verify the source path or remote URL and check `config.yml` limits. |
 | `Player <player> not found.` | The player name does not match an online player and is not a valid UUID. | Pass an online player's exact name or a UUID. |
 | `Reload refused; previous configuration and messages kept:` | `config.yml` or `messages.yml` failed validation. | Correct each reported key and run `/vd reload` again. |

@@ -37,17 +37,32 @@ import party.maigo.visiondisplay.media.scale.ImageScaler;
  * <p>Caches one {@link OklabPaletteTable} per palette hash (P9). Neither the encoded bytes nor any intermediate ARGB
  * buffers outlive {@link #convert}. Thread-safe.
  */
-final class ImageConverter {
+public final class ImageConverter {
     private static final int[] EMPTY_SCRATCH = new int[0];
 
     private final ImageDecoder decoder;
     private final Map<Long, OklabPaletteTable> paletteTables = new ConcurrentHashMap<>();
 
-    ImageConverter(ImageDecoder decoder) {
+    /**
+     * Creates an image converter backed by {@code decoder}.
+     *
+     * @param decoder the bounded image decoder
+     */
+    public ImageConverter(ImageDecoder decoder) {
         this.decoder = Objects.requireNonNull(decoder, "decoder");
     }
 
-    IndexedFrame convert(byte[] bytes, RenderOptions options, int columns, int rows, MapPalette palette) {
+    /**
+     * Decodes, scales, dithers and packs {@code bytes} into a tile-ordered {@link IndexedFrame}.
+     *
+     * @param bytes the encoded image bytes
+     * @param options the fit, dithering and alpha options
+     * @param columns target screen width in maps
+     * @param rows target screen height in maps
+     * @param palette the target map palette
+     * @return the tile-ordered indexed frame
+     */
+    public IndexedFrame convert(byte[] bytes, RenderOptions options, int columns, int rows, MapPalette palette) {
         Objects.requireNonNull(bytes, "bytes");
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(palette, "palette");

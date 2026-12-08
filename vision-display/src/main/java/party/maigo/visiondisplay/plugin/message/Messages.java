@@ -153,6 +153,11 @@ public final class Messages {
         return prefixed("source-set-image", Map.of("id", id, "file", file));
     }
 
+    /** Formats the URL-source confirmation message with the redacted URL (S11). */
+    public String sourceSetUrl(String id, String redactedUrl) {
+        return prefixed("source-set-url", Map.of("id", id, "url", redactedUrl));
+    }
+
     /** Formats the invalid render-option message. */
     public String sourceInvalidOption(String option) {
         return prefixed("source-invalid-option", Map.of("option", option));
@@ -161,6 +166,11 @@ public final class Messages {
     /** Formats the refused image-file message. */
     public String sourceFileRefused(String reason) {
         return prefixed("source-file-refused", Map.of("reason", reason));
+    }
+
+    /** Formats the refused URL message. */
+    public String sourceUrlRefused(String reason) {
+        return prefixed("source-url-refused", Map.of("reason", reason));
     }
 
     /** Formats the unsupported source-type message. */
@@ -178,9 +188,29 @@ public final class Messages {
         return prefixed("player-source-set-image", Map.of("id", id, "player", player, "file", file));
     }
 
+    /** Formats the per-player URL-source confirmation message with the redacted URL (S11). */
+    public String playerSourceSetUrl(String id, String player, String redactedUrl) {
+        return prefixed("player-source-set-url", Map.of("id", id, "player", player, "url", redactedUrl));
+    }
+
     /** Formats the per-player source-cleared confirmation message. */
     public String playerSourceCleared(String id, String player) {
         return prefixed("player-source-cleared", Map.of("id", id, "player", player));
+    }
+
+    /** Formats the refresh-started message. */
+    public String refreshStarted(String id) {
+        return prefixed("refresh-started", Map.of("id", id));
+    }
+
+    /** Formats the refresh-success message. */
+    public String refreshSuccess(String id) {
+        return prefixed("refresh-success", Map.of("id", id));
+    }
+
+    /** Formats the refresh-failed message. */
+    public String refreshFailed(String id, String reason) {
+        return prefixed("refresh-failed", Map.of("id", id, "reason", reason));
     }
 
     /** Formats the reload-started message. */

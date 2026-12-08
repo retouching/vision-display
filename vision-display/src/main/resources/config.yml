@@ -14,3 +14,14 @@ limits:
   max-image-pixels: 16000000
   max-local-file-bytes: 16MB
   max-total-memory: 256MB
+
+url:
+  max-download: 8MB
+  connect-timeout: 5s
+  timeout: 10s
+  max-redirects: 3
+  max-concurrent: 8
+  max-concurrent-per-host: 2
+  min-refresh: 5s
+  allowed-hosts: []
+  allowed-internal-hosts: []

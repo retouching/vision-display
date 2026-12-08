@@ -154,6 +154,70 @@ final class SettingsLoaderTest {
         assertThat(withUnknown.warnings()).anyMatch(warning -> warning.contains("engine.unknown-option"));
     }
 
+    @Test
+    void loadsValidUrlSectionAndNormalizesHostLists(@TempDir Path tempDir) throws IOException {
+        Files.writeString(tempDir.resolve("config.yml"), """
+                url:
+                  max-download: 16MB
+                  connect-timeout: 10s
+                  timeout: 30s
+                  max-redirects: 5
+                  max-concurrent: 12
+                  max-concurrent-per-host: 4
+                  min-refresh: 15s
+                  allowed-hosts:
+                    - "CDN.Example.COM."
+                  allowed-internal-hosts:
+                    - "Assets.Internal"
+                """);
+
+        SettingsLoader.LoadResult result = SettingsLoader.load(tempDir);
+
+        assertThat(result.limitErrors()).isEmpty();
+        assertThat(result.engineErrors()).isEmpty();
+        assertThat(result.warnings()).isEmpty();
+        assertThat(result.settings().url().maxDownloadBytes()).isEqualTo(16L * 1024 * 1024);
+        assertThat(result.settings().url().connectTimeout()).isEqualTo(java.time.Duration.ofSeconds(10));
+        assertThat(result.settings().url().timeout()).isEqualTo(java.time.Duration.ofSeconds(30));
+        assertThat(result.settings().url().maxRedirects()).isEqualTo(5);
+        assertThat(result.settings().url().maxConcurrent()).isEqualTo(12);
+        assertThat(result.settings().url().maxConcurrentPerHost()).isEqualTo(4);
+        assertThat(result.settings().url().minRefresh()).isEqualTo(java.time.Duration.ofSeconds(15));
+        assertThat(result.settings().url().allowedHosts()).containsExactly("cdn.example.com");
+        assertThat(result.settings().url().allowedInternalHosts()).containsExactly("assets.internal");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0s", "-5s", "unlimited", "61s", "10", "999999999999999h"})
+    void refusesInvalidUrlTimeoutAndStopsStartup(String invalidValue, @TempDir Path tempDir) throws IOException {
+        Files.writeString(tempDir.resolve("config.yml"), """
+                url:
+                  timeout: %s
+                """.formatted(invalidValue));
+
+        SettingsLoader.LoadResult result = SettingsLoader.load(tempDir);
+
+        assertThat(result.limitErrors()).anyMatch(error -> error.contains("url.timeout"));
+        assertThatThrownBy(() -> SettingsLoader.loadForStartup(tempDir, noopLogger()))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void refusesWildcardOrPortInUrlHostLists(@TempDir Path tempDir) throws IOException {
+        Files.writeString(tempDir.resolve("config.yml"), """
+                url:
+                  allowed-hosts:
+                    - "*.example.com"
+                  allowed-internal-hosts:
+                    - "internal.local:8080"
+                """);
+
+        SettingsLoader.LoadResult result = SettingsLoader.load(tempDir);
+
+        assertThat(result.limitErrors()).anyMatch(error -> error.contains("url.allowed-hosts"));
+        assertThat(result.limitErrors()).anyMatch(error -> error.contains("url.allowed-internal-hosts"));
+    }
+
     private static System.Logger noopLogger() {
         return new System.Logger() {
             @Override
