@@ -7,5 +7,6 @@ dependencies {
 
     compileOnly(libs.paper.api)
 
+    testImplementation(libs.paper.api)
     testImplementation(testFixtures(project(":api")))
 }

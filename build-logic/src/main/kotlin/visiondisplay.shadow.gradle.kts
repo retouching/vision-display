@@ -72,6 +72,12 @@ if (isPluginModule) {
                     check(missingProviders.isEmpty()) {
                         "orphan META-INF/services entries in the plugin jar: $missingProviders"
                     }
+
+                    val paperProviderService =
+                        "META-INF/services/party.maigo.visiondisplay.backend.bukkit.bootstrap.TaskSchedulerProvider"
+                    check(paperProviderService in names) {
+                        "the service file of the Paper backend is missing: $paperProviderService"
+                    }
                 }
             }
         }
