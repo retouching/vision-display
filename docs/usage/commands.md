@@ -35,6 +35,15 @@ files. A screen is a wall of maps in packet-only item frames; no real entities o
    `Configuration and messages reloaded.` When either file contains an error, the plugin keeps the previous
    configuration and prints every faulty key. Open screens remain in place.
 
+## Profiling a screen
+
+1. Run `/vd profile hall 15s` (the duration argument is optional and defaults to `15s`, within `1s` to `60s`).
+   The plugin replies immediately that profiling has started.
+2. When the window ends, the plugin prints viewer counts, frame rate, dropped frames, video underruns, total and
+   per-viewer bandwidth, median and p99 broadcast turn latency, thread CPU percentages, JVM heap usage, and a
+   single-line summary.
+   At most one profile runs at a time per screen.
+
 ## Reference
 
 | Command | Permission | Sender | Effect |
@@ -54,6 +63,7 @@ files. A screen is a wall of maps in packet-only item frames; no real entities o
 | `/vd play <id>` | `visiondisplay.command.play` | Any | Starts or resumes playback of the screen's global video or animated GIF. |
 | `/vd pause <id>` | `visiondisplay.command.pause` | Any | Pauses playback of the screen's global video or animated GIF on the current frame. |
 | `/vd seek <id> <time>` | `visiondisplay.command.seek` | Any | Seeks playback to `<time>` (such as `10s`, `1500ms` or `1:30`). |
+| `/vd profile <id> [duration]` | `visiondisplay.command.profile` | Any | Measures throughput, turn latency, thread CPU and JVM heap for a screen over `duration` (`1s` to `60s`, default `15s`). |
 | `/vd reload` | `visiondisplay.command.reload` | Any | Validates and reloads `config.yml` and `messages.yml` together. |
 
 The permission `visiondisplay.admin` grants all subcommand permissions and defaults to operators.
@@ -85,4 +95,6 @@ The permission `visiondisplay.admin` grants all subcommand permissions and defau
 | `Refresh failed for screen <id>: <reason>` | Reloading the source failed because the file or remote URL could not be loaded or was refused. | Verify the source path or remote URL and check `config.yml` limits. |
 | `Player <player> not found.` | The player name does not match an online player and is not a valid UUID. | Pass an online player's exact name or a UUID. |
 | `Invalid time: <time>. Expected a non-negative duration such as 10s, 1500ms or 1:30.` | The seek time argument cannot be parsed as a duration or `mm:ss` timestamp. | Pass a non-negative duration (`ms`, `s`, `m`, `h`) or `mm:ss` timestamp. |
+| `Command failed: profile duration must be between 1s and 60s` | The duration passed to `/vd profile` is invalid or outside `1s` to `60s`. | Pass a duration between `1s` and `60s`, or omit it to use `15s`. |
+| `Command failed: a profile is already running for screen <id>` | Another `/vd profile` run is already active on that screen. | Wait for the current profile window to finish before starting another. |
 | `Reload refused; previous configuration and messages kept:` | `config.yml` or `messages.yml` failed validation. | Correct each reported key and run `/vd reload` again. |

@@ -34,6 +34,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -71,6 +73,7 @@ final class VisionDisplayCommandTest {
         "play, visiondisplay.command.play",
         "pause, visiondisplay.command.pause",
         "seek, visiondisplay.command.seek",
+        "profile, visiondisplay.command.profile",
         "reload, visiondisplay.command.reload"
     })
     void refusesEverySubcommandWithoutPermissionAndHidesTabCompletions(
@@ -399,6 +402,7 @@ final class VisionDisplayCommandTest {
                 sender -> new Reply(ignored -> {}),
                 Runnable::run,
                 reply -> {},
+                (id, duration) -> CompletableFuture.failedFuture(new IllegalStateException("unused")),
                 name -> Optional.empty(),
                 List::of,
                 logger);
@@ -421,6 +425,9 @@ final class VisionDisplayCommandTest {
         private final FakeScreenService service = new FakeScreenService();
         private final Map<String, UUID> players = new LinkedHashMap<>();
         private final AtomicBoolean reloaded = new AtomicBoolean();
+        private final AtomicReference<BiFunction<String, Duration, CompletableFuture<ProfileReport>>> profiler =
+                new AtomicReference<>(
+                        (id, duration) -> CompletableFuture.failedFuture(new IllegalStateException("not configured")));
         private final VisionDisplayCommand command;
 
         private CommandHarness(Path tempDir) {
@@ -442,6 +449,7 @@ final class VisionDisplayCommandTest {
                         reloaded.set(true);
                         reply.send(messages.reloadSuccess());
                     },
+                    (id, duration) -> profiler.get().apply(id, duration),
                     name -> Optional.ofNullable(players.get(name)),
                     () -> List.copyOf(players.keySet()),
                     logger);
@@ -467,6 +475,7 @@ final class VisionDisplayCommandTest {
                 sender -> new Reply(ignored -> {}),
                 Runnable::run,
                 ignored -> {},
+                (id, duration) -> CompletableFuture.failedFuture(new IllegalStateException("unused")),
                 name -> Optional.empty(),
                 List::of,
                 noopLogger());
@@ -484,12 +493,10 @@ final class VisionDisplayCommandTest {
         assertThat(screen.source().orElseThrow()).isInstanceOf(VideoSource.class);
         assertThat(screen.playback().isLooping()).isTrue();
 
-        // Refuses path traversal on video source (S8).
         replies.clear();
         command.execute(admin, new String[] {"source", "stage", "video", "../secret.vf"});
         assertThat(replies).anyMatch(msg -> msg.contains("refused"));
 
-        // Playback controls: play, pause, seek.
         command.execute(admin, new String[] {"play", "stage"});
         assertThat(screen.playback().state()).isEqualTo(PlaybackState.PLAYING);
 
@@ -499,12 +506,193 @@ final class VisionDisplayCommandTest {
         command.execute(admin, new String[] {"seek", "stage", "1:30"});
         assertThat(screen.playback().position()).isEqualTo(Duration.ofSeconds(90));
 
-        // Permissions enforced (S12).
         replies.clear();
         command.execute(unprivileged, new String[] {"play", "stage"});
         command.execute(unprivileged, new String[] {"pause", "stage"});
         command.execute(unprivileged, new String[] {"seek", "stage", "10s"});
         assertThat(replies).hasSize(3).allMatch(msg -> msg.contains("Permission"));
+    }
+
+    @Test
+    void profilesScreenWithDefaultDurationAndPrintsReportWithUnderruns(@TempDir Path tempDir) {
+        var harness = new CommandHarness(tempDir);
+        var geometry = new ScreenGeometry(UUID.randomUUID(), 0, 64, 0, ScreenFacing.NORTH, 4, 3);
+        harness.service.createWithoutOwner(ScreenSpec.builder("hall", geometry).build());
+
+        var capturedDuration = new AtomicReference<@Nullable Duration>();
+        var pending = new CompletableFuture<ProfileReport>();
+        harness.profiler.set((id, duration) -> {
+            capturedDuration.set(duration);
+            return pending;
+        });
+
+        List<String> sent = new ArrayList<>();
+        CommandActor actor =
+                CommandActor.console(Set.of("visiondisplay.command.profile")::contains, new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {"profile", "hall"});
+        assertThat(capturedDuration.get()).isEqualTo(Duration.ofSeconds(15));
+        assertThat(sent).anyMatch(line -> line.contains("Profiling screen hall") && line.contains("15s"));
+
+        sent.clear();
+        var report = new ProfileReport(
+                "hall",
+                Duration.ofSeconds(15),
+                3,
+                1,
+                2,
+                300L,
+                4L,
+                7L,
+                450_000L,
+                20.0,
+                30_000.0,
+                10_000.0,
+                150,
+                420_000L,
+                980_000L,
+                12.5,
+                4.0,
+                1.5,
+                8.0,
+                128L * 1024L * 1024L,
+                144L * 1024L * 1024L);
+        pending.complete(report);
+
+        String output = String.join("\n", sent);
+        assertThat(output).contains("hall");
+        assertThat(output).contains("20.0");
+        assertThat(output).contains("7 underruns");
+        assertThat(output).contains("0.42");
+        assertThat(output).contains("0.98");
+        assertThat(output).contains("12.5%");
+        assertThat(output).contains("8.0%");
+        assertThat(output).contains("underruns=7");
+        assertThat(output).contains(report.compactSummary());
+    }
+
+    @Test
+    void profilesScreenWithExplicitMillisecondDuration(@TempDir Path tempDir) {
+        var harness = new CommandHarness(tempDir);
+        var geometry = new ScreenGeometry(UUID.randomUUID(), 0, 64, 0, ScreenFacing.NORTH, 4, 3);
+        harness.service.createWithoutOwner(ScreenSpec.builder("hall", geometry).build());
+
+        var capturedDuration = new AtomicReference<@Nullable Duration>();
+        harness.profiler.set((id, duration) -> {
+            capturedDuration.set(duration);
+            return new CompletableFuture<>();
+        });
+
+        List<String> sent = new ArrayList<>();
+        CommandActor actor =
+                CommandActor.console(Set.of("visiondisplay.command.profile")::contains, new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {"profile", "hall", "1500ms"});
+
+        assertThat(capturedDuration.get()).isEqualTo(Duration.ofMillis(1500));
+        assertThat(sent).anyMatch(line -> line.contains("Profiling screen hall") && line.contains("1.5s"));
+    }
+
+    @Test
+    void refusesProfileWithWrongArity(@TempDir Path tempDir) {
+        var harness = new CommandHarness(tempDir);
+        List<String> sent = new ArrayList<>();
+        CommandActor actor =
+                CommandActor.console(Set.of("visiondisplay.command.profile")::contains, new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {"profile"});
+        harness.command.execute(actor, new String[] {"profile", "hall", "10s", "extra"});
+
+        assertThat(sent).hasSize(2).allMatch(line -> line.contains("Usage: /vd profile <id> [duration]"));
+    }
+
+    @Test
+    void refusesProfileWithInvalidOrOutOfBoundsDuration(@TempDir Path tempDir) {
+        var harness = new CommandHarness(tempDir);
+        var geometry = new ScreenGeometry(UUID.randomUUID(), 0, 64, 0, ScreenFacing.NORTH, 4, 3);
+        harness.service.createWithoutOwner(ScreenSpec.builder("hall", geometry).build());
+
+        List<String> sent = new ArrayList<>();
+        CommandActor actor =
+                CommandActor.console(Set.of("visiondisplay.command.profile")::contains, new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {"profile", "hall", "0s"});
+        harness.command.execute(actor, new String[] {"profile", "hall", "61s"});
+        harness.command.execute(actor, new String[] {"profile", "hall", "bogus"});
+
+        assertThat(sent).hasSize(3).allMatch(line -> line.contains("between 1s and 60s"));
+    }
+
+    @Test
+    void refusesProfileForMissingScreen(@TempDir Path tempDir) {
+        var harness = new CommandHarness(tempDir);
+        List<String> sent = new ArrayList<>();
+        CommandActor actor =
+                CommandActor.console(Set.of("visiondisplay.command.profile")::contains, new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {"profile", "missing", "10s"});
+
+        assertThat(sent).anyMatch(line -> line.contains("missing") && line.contains("not found"));
+    }
+
+    @Test
+    void reportsImmediateProfileFailureWithoutSendingStarted(@TempDir Path tempDir) {
+        var harness = new CommandHarness(tempDir);
+        var geometry = new ScreenGeometry(UUID.randomUUID(), 0, 64, 0, ScreenFacing.NORTH, 4, 3);
+        harness.service.createWithoutOwner(ScreenSpec.builder("hall", geometry).build());
+        harness.profiler.set((id, duration) -> CompletableFuture.failedFuture(
+                new IllegalStateException("a profile is already running for screen " + id)));
+
+        List<String> sent = new ArrayList<>();
+        CommandActor actor =
+                CommandActor.console(Set.of("visiondisplay.command.profile")::contains, new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {"profile", "hall", "10s"});
+
+        assertThat(sent).anyMatch(line -> line.contains("already running for screen hall"));
+        assertThat(sent).noneMatch(line -> line.contains("Profiling screen hall"));
+    }
+
+    @Test
+    void reportsAsyncProfileFailureAfterSendingStarted(@TempDir Path tempDir) {
+        var harness = new CommandHarness(tempDir);
+        var geometry = new ScreenGeometry(UUID.randomUUID(), 0, 64, 0, ScreenFacing.NORTH, 4, 3);
+        harness.service.createWithoutOwner(ScreenSpec.builder("hall", geometry).build());
+
+        var pending = new CompletableFuture<ProfileReport>();
+        harness.profiler.set((id, duration) -> pending);
+
+        List<String> sent = new ArrayList<>();
+        CommandActor actor =
+                CommandActor.console(Set.of("visiondisplay.command.profile")::contains, new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {"profile", "hall", "10s"});
+        assertThat(sent).anyMatch(line -> line.contains("Profiling screen hall") && line.contains("10s"));
+
+        sent.clear();
+        pending.completeExceptionally(new IllegalStateException("screen removed during profile: hall"));
+
+        assertThat(sent)
+                .anyMatch(line ->
+                        line.contains("Command failed") && line.contains("screen removed during profile: hall"));
+    }
+
+    @Test
+    void completesProfileSubcommandArguments(@TempDir Path tempDir) {
+        var harness = new CommandHarness(tempDir);
+        var geometry = new ScreenGeometry(UUID.randomUUID(), 0, 64, 0, ScreenFacing.NORTH, 4, 3);
+        harness.service.createWithoutOwner(ScreenSpec.builder("hall", geometry).build());
+
+        Set<String> perms = Set.of("visiondisplay.command.profile");
+
+        assertThat(harness.command.tabComplete(perms::contains, new String[] {"pr"}))
+                .containsExactly("profile");
+        assertThat(harness.command.tabComplete(perms::contains, new String[] {"profile", "h"}))
+                .containsExactly("hall");
+        assertThat(harness.command.tabComplete(perms::contains, new String[] {"profile", "hall", ""}))
+                .containsExactly("5s", "15s", "30s", "60s");
+        assertThat(harness.command.tabComplete(Set.of()::contains, new String[] {"profile", "hall", ""}))
+                .isEmpty();
     }
 
     private static final class FakeScreenService implements ScreenService {

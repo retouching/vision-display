@@ -27,6 +27,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -86,13 +87,20 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
     private static final String PERM_PLAY = "visiondisplay.command.play";
     private static final String PERM_PAUSE = "visiondisplay.command.pause";
     private static final String PERM_SEEK = "visiondisplay.command.seek";
+    private static final String PERM_PROFILE = "visiondisplay.command.profile";
     private static final String PERM_RELOAD = "visiondisplay.command.reload";
 
+    private static final Duration DEFAULT_PROFILE_DURATION = Duration.ofSeconds(15);
+    private static final Duration MIN_PROFILE_DURATION = Duration.ofSeconds(1);
+    private static final Duration MAX_PROFILE_DURATION = Duration.ofSeconds(60);
+    private static final List<String> PROFILE_DURATION_SUGGESTIONS = List.of("5s", "15s", "30s", "60s");
+
     private static final String ROOT_USAGE =
-            "/vd <create|remove|list|info|source|player|refresh|play|pause|seek|reload>";
+            "/vd <create|remove|list|info|source|player|refresh|play|pause|seek|profile|reload>";
     private static final double TARGET_RANGE_BLOCKS = 10.0;
     private static final List<String> SUBCOMMANDS = List.of(
-            "create", "remove", "list", "info", "source", "player", "refresh", "play", "pause", "seek", "reload");
+            "create", "remove", "list", "info", "source", "player", "refresh", "play", "pause", "seek", "profile",
+            "reload");
     private static final List<String> SOURCE_TYPES = List.of("image", "url", "video");
     private static final List<String> VIDEO_OPTION_SUGGESTIONS = List.of("loop=true", "loop=false");
     private static final List<String> PLAYER_ACTIONS = List.of("set", "clear");
@@ -126,6 +134,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
     private final Function<CommandSender, Reply> replyFactory;
     private final Executor ioExecutor;
     private final Consumer<Reply> reloadAction;
+    private final BiFunction<String, Duration, CompletableFuture<ProfileReport>> screenProfiler;
     private final Function<String, Optional<UUID>> playerResolver;
     private final Supplier<List<String>> onlinePlayerNames;
     private final System.Logger logger;
@@ -143,6 +152,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
      * @param replyFactory creates thread-safe reply handles for Bukkit command senders
      * @param ioExecutor virtual-thread executor used for S8 path confinement
      * @param reloadAction reloads {@code config.yml} and {@code messages.yml} off the server thread
+     * @param screenProfiler starts a bounded performance profile for a screen
      * @param playerResolver resolves a player name or UUID string to a {@link UUID} without blocking
      * @param onlinePlayerNames supplies current online player names for tab completion
      * @param logger the plugin logger
@@ -158,6 +168,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
             Function<CommandSender, Reply> replyFactory,
             Executor ioExecutor,
             Consumer<Reply> reloadAction,
+            BiFunction<String, Duration, CompletableFuture<ProfileReport>> screenProfiler,
             Function<String, Optional<UUID>> playerResolver,
             Supplier<List<String>> onlinePlayerNames,
             System.Logger logger) {
@@ -171,6 +182,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         this.replyFactory = Objects.requireNonNull(replyFactory, "replyFactory");
         this.ioExecutor = Objects.requireNonNull(ioExecutor, "ioExecutor");
         this.reloadAction = Objects.requireNonNull(reloadAction, "reloadAction");
+        this.screenProfiler = Objects.requireNonNull(screenProfiler, "screenProfiler");
         this.playerResolver = Objects.requireNonNull(playerResolver, "playerResolver");
         this.onlinePlayerNames = Objects.requireNonNull(onlinePlayerNames, "onlinePlayerNames");
         this.logger = Objects.requireNonNull(logger, "logger");
@@ -215,6 +227,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
                 case "play" -> handlePlay(actor, args, messages);
                 case "pause" -> handlePause(actor, args, messages);
                 case "seek" -> handleSeek(actor, args, messages);
+                case "profile" -> handleProfile(actor, args, messages);
                 case "reload" -> handleReload(actor, messages);
                 default -> actor.reply().send(messages.unknownSubcommand(args[0], ROOT_USAGE));
             }
@@ -253,6 +266,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
                 args.length == 2 ? filterPrefix(screenIds(), args[1]) : List.of();
             case "source" -> completeSource(args);
             case "player" -> completePlayer(args);
+            case "profile" -> completeProfile(args);
             default -> List.of();
         };
     }
@@ -900,6 +914,112 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
         });
     }
 
+    private void handleProfile(CommandActor actor, String[] args, Messages messages) {
+        if (!actor.hasPermission(PERM_PROFILE)) {
+            actor.reply().send(messages.noPermission(PERM_PROFILE));
+            return;
+        }
+        if (args.length < 2 || args.length > 3) {
+            actor.reply().send(messages.usage("/vd profile <id> [duration]"));
+            return;
+        }
+
+        Optional<Screen> screenOpt = service.screen(args[1]);
+        if (screenOpt.isEmpty()) {
+            actor.reply().send(messages.screenNotFound(args[1]));
+            return;
+        }
+
+        Duration duration = DEFAULT_PROFILE_DURATION;
+        if (args.length == 3) {
+            Duration parsed = ArgumentParsers.parseDuration(args[2]);
+            if (parsed == null
+                    || parsed.compareTo(MIN_PROFILE_DURATION) < 0
+                    || parsed.compareTo(MAX_PROFILE_DURATION) > 0) {
+                actor.reply().send(messages.commandError("profile duration must be between 1s and 60s"));
+                return;
+            }
+            duration = parsed;
+        }
+
+        Screen screen = screenOpt.get();
+        Reply reply = actor.reply();
+        CompletableFuture<ProfileReport> future = screenProfiler.apply(screen.id(), duration);
+
+        if (future.isCompletedExceptionally()) {
+            CompletableFuture<ProfileReport> ignored = future.whenComplete((report, failure) ->
+                    reply.send(messagesSupplier.get().commandError(profileFailureReason(failure))));
+            return;
+        }
+
+        reply.send(messages.profileStarted(screen.id(), ProfileReport.formatDuration(duration)));
+
+        CompletableFuture<ProfileReport> ignored = future.whenComplete((report, failure) -> {
+            Messages current = messagesSupplier.get();
+            if (failure != null) {
+                reply.send(current.commandError(profileFailureReason(failure)));
+                return;
+            }
+
+            sendProfileReport(reply, current, report);
+        });
+    }
+
+    private static void sendProfileReport(Reply reply, Messages messages, ProfileReport report) {
+        double heapStartMiB = ProfileReport.toMiB(report.heapStartBytes());
+        double heapEndMiB = ProfileReport.toMiB(report.heapEndBytes());
+        double heapDeltaMiB = heapEndMiB - heapStartMiB;
+
+        reply.send(messages.profileHeader(report.screenId(), ProfileReport.formatDuration(report.duration())));
+        reply.send(messages.profileViewers(report.activeViewers(), report.pausedViewers(), report.contentGroups()));
+        reply.send(messages.profileThroughput(
+                String.format(Locale.ROOT, "%.1f", report.framesPerSecond()),
+                report.framesSent(),
+                report.framesDropped(),
+                report.underruns(),
+                ProfileReport.formatRate(report.bytesPerSecond()),
+                ProfileReport.formatRate(report.bytesPerViewerPerSecond())));
+        reply.send(messages.profileTurns(
+                String.format(Locale.ROOT, "%.2f", ProfileReport.toMillis(report.turnMedianNanos())),
+                String.format(Locale.ROOT, "%.2f", ProfileReport.toMillis(report.turnP99Nanos())),
+                report.turnSampleCount()));
+        reply.send(messages.profileCpu(
+                ProfileReport.formatCpu(report.broadcastCpuPercent()),
+                ProfileReport.formatCpu(report.videoCpuPercent()),
+                ProfileReport.formatCpu(report.mediaCpuPercent()),
+                ProfileReport.formatCpu(report.nettyCpuPercent())));
+        reply.send(messages.profileHeap(
+                String.format(Locale.ROOT, "%.1f", heapStartMiB),
+                String.format(Locale.ROOT, "%.1f", heapEndMiB),
+                String.format(Locale.ROOT, "%+.1f", heapDeltaMiB)));
+        reply.send(messages.profileSummary(report.compactSummary()));
+    }
+
+    private List<String> completeProfile(String[] args) {
+        if (args.length == 2) {
+            return filterPrefix(screenIds(), args[1]);
+        }
+        if (args.length == 3) {
+            return filterPrefix(PROFILE_DURATION_SUGGESTIONS, args[2]);
+        }
+
+        return List.of();
+    }
+
+    private static String profileFailureReason(Throwable failure) {
+        Throwable unwrapped =
+                failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
+
+        if ((unwrapped instanceof IllegalStateException
+                        || unwrapped instanceof IllegalArgumentException
+                        || unwrapped instanceof VisionDisplayException)
+                && unwrapped.getMessage() != null) {
+            return unwrapped.getMessage();
+        }
+
+        return "profile aborted";
+    }
+
     private void handleReload(CommandActor actor, Messages messages) {
         if (!actor.hasPermission(PERM_RELOAD)) {
             actor.reply().send(messages.noPermission(PERM_RELOAD));
@@ -983,6 +1103,7 @@ public final class VisionDisplayCommand implements CommandExecutor, TabCompleter
             case "play" -> PERM_PLAY;
             case "pause" -> PERM_PAUSE;
             case "seek" -> PERM_SEEK;
+            case "profile" -> PERM_PROFILE;
             case "reload" -> PERM_RELOAD;
             default -> "";
         };

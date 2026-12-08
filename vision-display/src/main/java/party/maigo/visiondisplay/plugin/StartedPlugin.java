@@ -122,6 +122,9 @@ final class StartedPlugin {
 
             stops.addFirst(engine::stopEngine);
 
+            var profiler = new ScreenProfiler(engine.engine(), ticker, engine.ioExecutor());
+            stops.addFirst(ignored -> profiler.stop());
+
             ScreenService service = engine.service();
             plugin.getServer()
                     .getServicesManager()
@@ -159,6 +162,7 @@ final class StartedPlugin {
                             engine.ioExecutor(),
                             reply,
                             logger),
+                    profiler::profile,
                     name -> resolvePlayer(plugin, name),
                     () -> onlinePlayerNames(plugin),
                     logger);

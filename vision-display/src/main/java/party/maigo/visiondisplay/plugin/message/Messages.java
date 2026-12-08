@@ -304,6 +304,87 @@ public final class Messages {
         return prefixed("playback-invalid-time", Map.of("time", time));
     }
 
+    /** Formats the profile-started message. */
+    public String profileStarted(String id, String duration) {
+        return prefixed("profile-started", Map.of("id", id, "duration", duration));
+    }
+
+    /** Formats the profile report header. */
+    public String profileHeader(String id, String duration) {
+        return prefixed("profile-header", Map.of("id", id, "duration", duration));
+    }
+
+    /** Formats the profile viewers line without the prefix. */
+    public String profileViewers(int active, int paused, int groups) {
+        return raw(
+                "profile-viewers",
+                Map.of(
+                        "active", Integer.toString(active),
+                        "paused", Integer.toString(paused),
+                        "groups", Integer.toString(groups)));
+    }
+
+    /** Formats the profile throughput line without the prefix. */
+    public String profileThroughput(
+            String fps,
+            long framesSent,
+            long framesDropped,
+            long underruns,
+            String bandwidthTotal,
+            String bandwidthPerViewer) {
+        return raw(
+                "profile-throughput",
+                Map.of(
+                        "fps",
+                        fps,
+                        "frames_sent",
+                        Long.toString(framesSent),
+                        "frames_dropped",
+                        Long.toString(framesDropped),
+                        "underruns",
+                        Long.toString(underruns),
+                        "bandwidth_total",
+                        bandwidthTotal,
+                        "bandwidth_per_viewer",
+                        bandwidthPerViewer));
+    }
+
+    /** Formats the profile turn-latency line without the prefix. */
+    public String profileTurns(String turnP50Ms, String turnP99Ms, int samples) {
+        return raw(
+                "profile-turns",
+                Map.of(
+                        "turn_p50", turnP50Ms,
+                        "turn_p99", turnP99Ms,
+                        "samples", Integer.toString(samples)));
+    }
+
+    /** Formats the profile CPU line without the prefix. */
+    public String profileCpu(String broadcast, String video, String media, String netty) {
+        return raw(
+                "profile-cpu",
+                Map.of(
+                        "cpu_broadcast", broadcast,
+                        "cpu_video", video,
+                        "cpu_media", media,
+                        "cpu_netty", netty));
+    }
+
+    /** Formats the profile heap line without the prefix. */
+    public String profileHeap(String heapStartMiB, String heapEndMiB, String heapDeltaMiB) {
+        return raw(
+                "profile-heap",
+                Map.of(
+                        "heap_start", heapStartMiB,
+                        "heap_end", heapEndMiB,
+                        "heap_delta", heapDeltaMiB));
+    }
+
+    /** Formats the compact single-line profile summary without the prefix. */
+    public String profileSummary(String summary) {
+        return raw("profile-summary", Map.of("summary", summary));
+    }
+
     /** Formats the reload-started message. */
     public String reloadStarted() {
         return prefixed("reload-started", Map.of());
