@@ -1,0 +1,16 @@
+engine:
+  max-fps: 20
+  broadcast-threads: 2
+  media-threads: 2
+  view-distance: 64
+  update-distance: 48
+  bandwidth-per-viewer: 2MB
+  bandwidth-total: 32MB
+  map-id-start: 1000000
+
+limits:
+  max-screen-size: 16x9
+  max-screens: 64
+  max-image-pixels: 16000000
+  max-local-file-bytes: 16MB
+  max-total-memory: 256MB

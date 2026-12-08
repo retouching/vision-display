@@ -1,0 +1,63 @@
+# Commands
+
+The `/visiondisplay` command (alias `/vd`) creates, removes, lists and configures screens, and reloads the plugin
+files. A screen is a wall of maps in packet-only item frames; no real entities or map items are written to the world.
+
+## Requirements
+
+- Vision Display installed and enabled (see [installation.md](installation.md)).
+- Operator status or the matching `visiondisplay.command.<subcommand>` permission.
+- For `/vd create`, an in-game player looking at a solid block face within 10 blocks.
+
+## Creating a screen and showing an image
+
+1. Place a PNG, JPEG, GIF or WebP file inside `plugins/VisionDisplay/media/`, for example `banner.png`.
+2. Stand in front of a flat wall in the game and look at the block face where the top-left map belongs.
+3. Run `/vd create hall 4x3`.
+   The plugin replies with the screen identifier, size, facing direction and origin block coordinates.
+4. Run `/vd source hall image banner.png fit=fill dither=bayer`.
+   The plugin loads and converts the image off the server thread and displays it on the screen.
+5. Run `/vd list` to confirm the screen and its active source appear in the list.
+
+## Reloading configuration and messages
+
+1. Edit `plugins/VisionDisplay/config.yml` or `plugins/VisionDisplay/messages.yml`.
+2. Run `/vd reload`.
+   When both files pass validation, the plugin applies the new settings and messages and replies
+   `Configuration and messages reloaded.` When either file contains an error, the plugin keeps the previous
+   configuration and prints every faulty key. Open screens remain in place.
+
+## Reference
+
+| Command | Permission | Sender | Effect |
+|---|---|---|---|
+| `/vd create <id> <columns>x<rows>` | `visiondisplay.command.create` | Player | Creates a screen on the targeted block face and saves it to `screens.yml`. |
+| `/vd remove <id>` | `visiondisplay.command.remove` | Any | Removes the screen, destroys its packet item frames and deletes it from `screens.yml`. |
+| `/vd list` | `visiondisplay.command.list` | Any | Lists all registered screens with their size, world and current source. |
+| `/vd source <id> image <file> [options]` | `visiondisplay.command.source` | Any | Sets a global image source from `plugins/VisionDisplay/media/`. |
+| `/vd reload` | `visiondisplay.command.reload` | Any | Validates and reloads `config.yml` and `messages.yml` together. |
+
+The permission `visiondisplay.admin` grants all subcommand permissions and defaults to operators.
+
+### Screen identifiers and render options
+
+- Screen identifiers contain 1 to 32 characters from `[A-Za-z0-9_-]`. Lookups ignore case; display keeps the original
+  casing.
+- Optional render arguments for `/vd source <id> image <file>`:
+  - `fit=fit|fill|stretch` (default `fit`): scales uniformly with transparent bands (`fit`), scales uniformly and
+    crops around the centre (`fill`), or stretches to the exact dimensions (`stretch`).
+  - `dither=none|bayer|blue_noise|floyd_steinberg` (default `bayer`): selects the dithering algorithm used during map
+    palette quantisation.
+  - `alpha=<0..255>` (default `128`): pixels with alpha below this threshold become transparent.
+
+## Errors
+
+| Message | Cause | Fix |
+|---|---|---|
+| `Permission <permission> required.` | The sender lacks the permission for the subcommand. | Grant the listed permission or `visiondisplay.admin`. |
+| `This subcommand requires a player.` | `/vd create` was run from the console or a command block. | Run `/vd create` as an in-game player. |
+| `Invalid screen id: must be 1 to 32 characters in [A-Za-z0-9_-].` | The identifier contains disallowed characters or exceeds 32 characters. | Choose an identifier using only ASCII letters, digits, `_` and `-`. |
+| `Invalid size: expected <columns>x<rows> within <max>.` | The size syntax is wrong or exceeds `limits.max-screen-size`. | Use `<columns>x<rows>` within the configured limit. |
+| `Look at a block face within 10 blocks to place a screen.` | No solid block face was hit within 10 blocks of the player. | Move closer to the wall and aim directly at a block face. |
+| `Image file refused: <reason>` | The file path is missing, points outside `media/`, uses `..` or follows a symbolic link outside `media/`. | Place the file inside `plugins/VisionDisplay/media/` and pass a relative path. |
+| `Reload refused; previous configuration and messages kept:` | `config.yml` or `messages.yml` failed validation. | Correct each reported key and run `/vd reload` again. |

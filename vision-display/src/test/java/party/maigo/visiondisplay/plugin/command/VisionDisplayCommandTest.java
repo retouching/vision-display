@@ -1,0 +1,320 @@
+/*
+ * Copyright 2026 retouching
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package party.maigo.visiondisplay.plugin.command;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.ResourceBundle;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.bukkit.plugin.Plugin;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import party.maigo.visiondisplay.api.Screen;
+import party.maigo.visiondisplay.api.ScreenFacing;
+import party.maigo.visiondisplay.api.ScreenGeometry;
+import party.maigo.visiondisplay.api.ScreenService;
+import party.maigo.visiondisplay.api.ScreenSpec;
+import party.maigo.visiondisplay.api.ScreenStats;
+import party.maigo.visiondisplay.api.palette.MapPalette;
+import party.maigo.visiondisplay.api.playback.Playback;
+import party.maigo.visiondisplay.api.source.ContentSource;
+import party.maigo.visiondisplay.api.source.ImageSource;
+import party.maigo.visiondisplay.plugin.message.Messages;
+import party.maigo.visiondisplay.plugin.message.MessagesLoader;
+import party.maigo.visiondisplay.plugin.message.Reply;
+import party.maigo.visiondisplay.plugin.settings.PluginSettings;
+import party.maigo.visiondisplay.plugin.storage.MediaFileIndex;
+import party.maigo.visiondisplay.plugin.storage.ScreenStorage;
+
+final class VisionDisplayCommandTest {
+    @ParameterizedTest
+    @CsvSource({
+        "create, visiondisplay.command.create",
+        "remove, visiondisplay.command.remove",
+        "list, visiondisplay.command.list",
+        "source, visiondisplay.command.source",
+        "reload, visiondisplay.command.reload"
+    })
+    void refusesEverySubcommandWithoutPermissionAndHidesTabCompletions(
+            String subcommand, String expectedPermission, @TempDir Path tempDir) {
+        var harness = new CommandHarness(tempDir);
+        List<String> sent = new ArrayList<>();
+        var actor = CommandActor.console(Set.of()::contains, new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {subcommand});
+
+        assertThat(sent).anyMatch(line -> line.contains(expectedPermission));
+        assertThat(harness.command.tabComplete(Set.of()::contains, new String[] {""}))
+                .isEmpty();
+        assertThat(harness.command.tabComplete(Set.of()::contains, new String[] {subcommand, ""}))
+                .isEmpty();
+    }
+
+    @Test
+    void refusesCreateFromConsole(@TempDir Path tempDir) {
+        var harness = new CommandHarness(tempDir);
+        List<String> sent = new ArrayList<>();
+        var actor = CommandActor.console(Set.of("visiondisplay.command.create")::contains, new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {"create", "hall", "4x3"});
+
+        assertThat(sent).anyMatch(line -> line.contains("requires a player"));
+        assertThat(harness.service.screens()).isEmpty();
+    }
+
+    @Test
+    void createsListsSetsImageSourceAndRemovesScreen(@TempDir Path tempDir) throws IOException {
+        var harness = new CommandHarness(tempDir);
+        Path mediaRoot = Files.createDirectory(tempDir.resolve("media"));
+        Path image = Files.writeString(mediaRoot.resolve("banner.png"), "png");
+        List<String> sent = new ArrayList<>();
+        var placement = new TargetPlacement(UUID.randomUUID(), "world", 10, 70, -5, ScreenFacing.NORTH);
+        var actor = CommandActor.player(
+                UUID.randomUUID(),
+                Set.of("visiondisplay.admin")::contains,
+                () -> Optional.of(placement),
+                new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {"create", "hall", "4x3"});
+        assertThat(harness.service.screen("hall")).isPresent();
+
+        harness.command.execute(actor, new String[] {"list"});
+        assertThat(sent).anyMatch(line -> line.contains("hall") && line.contains("4x3"));
+
+        harness.command.execute(
+                actor, new String[] {"source", "hall", "image", "banner.png", "fit=fill", "dither=none"});
+        Optional<ContentSource> source =
+                harness.service.screen("hall").orElseThrow().source();
+        assertThat(source).isPresent();
+        assertThat(source.orElseThrow()).isInstanceOf(ImageSource.class);
+        assertThat(((ImageSource) source.orElseThrow()).file()).isEqualTo(image.toRealPath());
+
+        harness.command.execute(actor, new String[] {"remove", "hall"});
+        assertThat(harness.service.screen("hall")).isEmpty();
+    }
+
+    @Test
+    void refusesInvalidIdOversizedScreenAndPathTraversal(@TempDir Path tempDir) throws IOException {
+        var harness = new CommandHarness(tempDir);
+        Files.createDirectory(tempDir.resolve("media"));
+        List<String> sent = new ArrayList<>();
+        var placement = new TargetPlacement(UUID.randomUUID(), "world", 0, 64, 0, ScreenFacing.SOUTH);
+        var actor = CommandActor.player(
+                UUID.randomUUID(),
+                Set.of("visiondisplay.admin")::contains,
+                () -> Optional.of(placement),
+                new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {"create", "bad id!", "2x2"});
+        assertThat(sent).anyMatch(line -> line.contains("Invalid screen id"));
+
+        sent.clear();
+        harness.command.execute(actor, new String[] {"create", "huge", "17x9"});
+        assertThat(sent).anyMatch(line -> line.contains("Invalid size"));
+
+        harness.command.execute(actor, new String[] {"create", "ok", "2x2"});
+        sent.clear();
+        harness.command.execute(actor, new String[] {"source", "ok", "image", "../secret.png"});
+        assertThat(sent).anyMatch(line -> line.contains("refused"));
+        assertThat(sent).noneMatch(line -> line.contains(tempDir.toString()));
+        assertThat(harness.service.screen("ok").orElseThrow().source()).isEmpty();
+    }
+
+    @Test
+    void invokesReloadActionWhenPermitted(@TempDir Path tempDir) {
+        var harness = new CommandHarness(tempDir);
+        List<String> sent = new ArrayList<>();
+        var actor = CommandActor.console(Set.of("visiondisplay.command.reload")::contains, new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {"reload"});
+
+        assertThat(harness.reloaded.get()).isTrue();
+    }
+
+    private static final class CommandHarness {
+        private final FakeScreenService service = new FakeScreenService();
+        private final AtomicBoolean reloaded = new AtomicBoolean();
+        private final VisionDisplayCommand command;
+
+        private CommandHarness(Path tempDir) {
+            System.Logger logger = noopLogger();
+            var storage = new ScreenStorage(tempDir, PluginSettings::defaults, Runnable::run, logger);
+            var mediaIndex = new MediaFileIndex();
+            Messages messages = MessagesLoader.defaults();
+            this.command = new VisionDisplayCommand(
+                    service::createWithoutOwner,
+                    service,
+                    storage,
+                    tempDir.resolve("media"),
+                    mediaIndex,
+                    PluginSettings::defaults,
+                    () -> messages,
+                    sender -> new Reply(ignored -> {}),
+                    Runnable::run,
+                    reply -> {
+                        reloaded.set(true);
+                        reply.send(messages.reloadSuccess());
+                    },
+                    logger);
+        }
+    }
+
+    private static final class FakeScreenService implements ScreenService {
+        private final Map<String, FakeScreen> screens = new LinkedHashMap<>();
+
+        Screen createWithoutOwner(ScreenSpec spec) {
+            String key = spec.id().toLowerCase(Locale.ROOT);
+            if (screens.containsKey(key)) {
+                throw new IllegalArgumentException("screen already exists: " + spec.id());
+            }
+
+            var screen = new FakeScreen(spec.id(), spec.geometry(), () -> screens.remove(key));
+            screens.put(key, screen);
+            return screen;
+        }
+
+        @Override
+        public Screen create(Plugin owner, ScreenSpec spec) {
+            return createWithoutOwner(spec);
+        }
+
+        @Override
+        public Optional<Screen> screen(String id) {
+            return Optional.ofNullable(screens.get(id.toLowerCase(Locale.ROOT)));
+        }
+
+        @Override
+        public Collection<Screen> screens() {
+            return List.copyOf(screens.values());
+        }
+
+        @Override
+        public MapPalette palette() {
+            throw new UnsupportedOperationException("not used in command tests");
+        }
+    }
+
+    private static final class FakeScreen implements Screen {
+        private final String id;
+        private final ScreenGeometry geometry;
+        private final Runnable onRemove;
+        private @Nullable ContentSource source;
+
+        private FakeScreen(String id, ScreenGeometry geometry, Runnable onRemove) {
+            this.id = id;
+            this.geometry = geometry;
+            this.onRemove = onRemove;
+        }
+
+        @Override
+        public String id() {
+            return id;
+        }
+
+        @Override
+        public Plugin owner() {
+            throw new UnsupportedOperationException("not used in command tests");
+        }
+
+        @Override
+        public ScreenGeometry geometry() {
+            return geometry;
+        }
+
+        @Override
+        public void setSource(ContentSource source) {
+            this.source = source;
+        }
+
+        @Override
+        public void setSource(UUID player, ContentSource source) {}
+
+        @Override
+        public void clearSource(UUID player) {}
+
+        @Override
+        public Optional<ContentSource> source() {
+            return Optional.ofNullable(source);
+        }
+
+        @Override
+        public Optional<ContentSource> source(UUID player) {
+            return source();
+        }
+
+        @Override
+        public Playback playback() {
+            throw new UnsupportedOperationException("not used in command tests");
+        }
+
+        @Override
+        public CompletableFuture<Void> refresh() {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        @Override
+        public ScreenStats stats() {
+            return ScreenStats.builder().build();
+        }
+
+        @Override
+        public void remove() {
+            onRemove.run();
+        }
+    }
+
+    private static System.Logger noopLogger() {
+        return new System.Logger() {
+            @Override
+            public String getName() {
+                return "test";
+            }
+
+            @Override
+            public boolean isLoggable(Level level) {
+                return false;
+            }
+
+            @Override
+            public void log(
+                    Level level, @Nullable ResourceBundle bundle, @Nullable String msg, @Nullable Throwable thrown) {}
+
+            @Override
+            public void log(
+                    Level level,
+                    @Nullable ResourceBundle bundle,
+                    @Nullable String format,
+                    @Nullable Object @Nullable ... params) {}
+        };
+    }
+}

@@ -5,3 +5,34 @@ api-version: '1.21'
 folia-supported: true
 depend:
   - packetevents
+commands:
+  visiondisplay:
+    description: Manage Vision Display screens
+    aliases:
+      - vd
+    usage: /vd <create|remove|list|source|reload>
+permissions:
+  visiondisplay.admin:
+    description: Grants access to all Vision Display commands
+    default: op
+    children:
+      visiondisplay.command.create: true
+      visiondisplay.command.remove: true
+      visiondisplay.command.list: true
+      visiondisplay.command.source: true
+      visiondisplay.command.reload: true
+  visiondisplay.command.create:
+    description: Create a Vision Display screen
+    default: op
+  visiondisplay.command.remove:
+    description: Remove a Vision Display screen
+    default: op
+  visiondisplay.command.list:
+    description: List Vision Display screens
+    default: op
+  visiondisplay.command.source:
+    description: Set the content source of a Vision Display screen
+    default: op
+  visiondisplay.command.reload:
+    description: Reload Vision Display configuration and messages
+    default: op

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-/** Vision Display Minecraft plugin entry point and commands. */
+/** Plugin entry point, lifecycle wiring and {@link java.lang.System.Logger} adapter for Vision Display. */
 @ApiStatus.Internal
 @NullMarked
 package party.maigo.visiondisplay.plugin;

@@ -9,5 +9,7 @@ dependencies {
 
     compileOnly(libs.spigot.api)
 
+    testImplementation(libs.spigot.api)
     testImplementation(testFixtures(project(":api")))
+    testImplementation(testFixtures(project(":core")))
 }

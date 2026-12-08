@@ -1,0 +1,211 @@
+/*
+ * Copyright 2026 retouching
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package party.maigo.visiondisplay.plugin.message;
+
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Immutable snapshot of translated command message templates loaded from {@code messages.yml}.
+ *
+ * <p>Colour codes ({@code &}) are translated once when templates are loaded. Placeholder values are inserted afterwards
+ * with section signs and control characters stripped, and are never colour-translated.
+ */
+public final class Messages {
+    private static final String VALID_COLOR_CODES = "0123456789AaBbCcDdEeFfKkLlMmNnOoRr";
+    private static final char SECTION_SIGN = '\u00A7';
+
+    private final Map<String, String> templates;
+    private final String prefix;
+
+    Messages(Map<String, String> templates) {
+        this.templates = Map.copyOf(templates);
+        this.prefix = this.templates.getOrDefault("prefix", "");
+    }
+
+    /**
+     * Translates {@code &} Minecraft colour codes into {@code §} codes on a template string.
+     *
+     * @param template the raw template
+     * @return the translated template
+     */
+    static String translateColors(String template) {
+        Objects.requireNonNull(template, "template");
+
+        char[] chars = template.toCharArray();
+
+        for (int i = 0; i < chars.length - 1; i++) {
+            if (chars[i] == '&' && VALID_COLOR_CODES.indexOf(chars[i + 1]) >= 0) {
+                chars[i] = SECTION_SIGN;
+                chars[i + 1] = Character.toLowerCase(chars[i + 1]);
+            }
+        }
+
+        return new String(chars);
+    }
+
+    /** Formats the missing-permission message. */
+    public String noPermission(String permission) {
+        return prefixed("no-permission", Map.of("permission", permission));
+    }
+
+    /** Formats the player-only message. */
+    public String playerOnly() {
+        return prefixed("player-only", Map.of());
+    }
+
+    /** Formats the usage message. */
+    public String usage(String usage) {
+        return prefixed("usage", Map.of("usage", usage));
+    }
+
+    /** Formats the unknown-subcommand message. */
+    public String unknownSubcommand(String subcommand, String usage) {
+        return prefixed("unknown-subcommand", Map.of("subcommand", subcommand, "usage", usage));
+    }
+
+    /** Formats the invalid screen identifier message. */
+    public String invalidId() {
+        return prefixed("invalid-id", Map.of());
+    }
+
+    /** Formats the invalid screen size message. */
+    public String invalidSize(String maxSize) {
+        return prefixed("invalid-size", Map.of("max_size", maxSize));
+    }
+
+    /** Formats the missing target block message. */
+    public String noTargetBlock() {
+        return prefixed("no-target-block", Map.of());
+    }
+
+    /** Formats the screen-created confirmation message. */
+    public String screenCreated(String id, String size, String facing, int x, int y, int z, String world) {
+        return prefixed(
+                "screen-created",
+                Map.of(
+                        "id", id,
+                        "size", size,
+                        "facing", facing,
+                        "x", Integer.toString(x),
+                        "y", Integer.toString(y),
+                        "z", Integer.toString(z),
+                        "world", world));
+    }
+
+    /** Formats the duplicate screen message. */
+    public String screenAlreadyExists(String id) {
+        return prefixed("screen-already-exists", Map.of("id", id));
+    }
+
+    /** Formats the screen-limit-reached message. */
+    public String screenLimitReached() {
+        return prefixed("screen-limit-reached", Map.of());
+    }
+
+    /** Formats the screen-not-found message. */
+    public String screenNotFound(String id) {
+        return prefixed("screen-not-found", Map.of("id", id));
+    }
+
+    /** Formats the screen-removed confirmation message. */
+    public String screenRemoved(String id) {
+        return prefixed("screen-removed", Map.of("id", id));
+    }
+
+    /** Formats the empty screen list message. */
+    public String screenListEmpty() {
+        return prefixed("screen-list-empty", Map.of());
+    }
+
+    /** Formats the screen list header. */
+    public String screenListHeader(int count) {
+        return prefixed("screen-list-header", Map.of("count", Integer.toString(count)));
+    }
+
+    /** Formats one screen list entry without the prefix. */
+    public String screenListEntry(String id, String size, String world, String source) {
+        return raw(
+                "screen-list-entry",
+                Map.of(
+                        "id", id,
+                        "size", size,
+                        "world", world,
+                        "source", source));
+    }
+
+    /** Formats the image-source confirmation message. */
+    public String sourceSetImage(String id, String file) {
+        return prefixed("source-set-image", Map.of("id", id, "file", file));
+    }
+
+    /** Formats the invalid render-option message. */
+    public String sourceInvalidOption(String option) {
+        return prefixed("source-invalid-option", Map.of("option", option));
+    }
+
+    /** Formats the refused image-file message. */
+    public String sourceFileRefused(String reason) {
+        return prefixed("source-file-refused", Map.of("reason", reason));
+    }
+
+    /** Formats the unsupported source-type message. */
+    public String sourceUnsupportedType(String type) {
+        return prefixed("source-unsupported-type", Map.of("type", type));
+    }
+
+    /** Formats the reload-started message. */
+    public String reloadStarted() {
+        return prefixed("reload-started", Map.of());
+    }
+
+    /** Formats the reload-success message. */
+    public String reloadSuccess() {
+        return prefixed("reload-success", Map.of());
+    }
+
+    /** Formats the reload-failed header message. */
+    public String reloadFailed() {
+        return prefixed("reload-failed", Map.of());
+    }
+
+    /** Formats one reload error entry without the prefix. */
+    public String reloadErrorEntry(String error) {
+        return raw("reload-error-entry", Map.of("error", error));
+    }
+
+    /** Formats a generic command failure message. */
+    public String commandError(String error) {
+        return prefixed("command-error", Map.of("error", error));
+    }
+
+    private String prefixed(String key, Map<String, String> placeholders) {
+        return prefix + raw(key, placeholders);
+    }
+
+    private String raw(String key, Map<String, String> placeholders) {
+        String rendered = templates.getOrDefault(key, key);
+
+        for (Map.Entry<String, String> entry : placeholders.entrySet()) {
+            String token = "{" + entry.getKey() + "}";
+            String sanitized = LogSanitizer.sanitizeForMessage(entry.getValue());
+            rendered = rendered.replace(token, sanitized);
+        }
+
+        return rendered;
+    }
+}

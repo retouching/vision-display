@@ -124,8 +124,17 @@ public final class BukkitEngine {
      * deadline, isolating any single step failure so subsequent stops still execute (P8).
      */
     public void stop() {
+        stop(ticker.nanos() + Engine.SHUTDOWN_WAIT.toNanos());
+    }
+
+    /**
+     * Stops every started component in reverse startup order, waiting at most until {@code deadlineNanos}, isolating
+     * any single step failure so subsequent stops still execute (P8).
+     *
+     * @param deadlineNanos monotonic deadline in nanoseconds from {@link Ticker}
+     */
+    public void stop(long deadlineNanos) {
         if (stopped.compareAndSet(false, true)) {
-            long deadlineNanos = ticker.nanos() + Engine.SHUTDOWN_WAIT.toNanos();
             BukkitBootstrap.runStops(stops, deadlineNanos, logger);
         }
     }
