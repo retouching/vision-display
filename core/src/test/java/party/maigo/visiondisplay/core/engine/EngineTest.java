@@ -353,6 +353,82 @@ final class EngineTest {
         });
     }
 
+    @Test
+    void dropsALateRefreshResultAndAppliesTheLatestRefresh() {
+        var ticker = new ManualTicker();
+        var transport = new FakeTransport();
+        var listener = new RecordingEngineListener();
+        Engine engine = directEngine(EngineSettings.defaults(), transport, ticker, listener);
+        var pending = new java.util.ArrayDeque<CompletableFuture<FrameProvider>>();
+        var staleClosed = new AtomicInteger();
+
+        engine.resolvers().register(new SourceResolver() {
+            @Override
+            public boolean supports(ContentSource source) {
+                return source instanceof ImageSource;
+            }
+
+            @Override
+            public CompletableFuture<FrameProvider> resolve(ContentSource source, SourceContext context) {
+                var future = new CompletableFuture<FrameProvider>();
+                pending.addLast(future);
+                return future;
+            }
+        });
+
+        engine.createScreen(
+                "owner",
+                ScreenSpec.builder("main", geometry(1, 1))
+                        .initialSource(ContentSource.image(Path.of("a.png")))
+                        .build(),
+                100);
+        engine.onPlayerSample(new PlayerSnapshot(PLAYER_A, WORLD, 0.5, 64.5, 10.5));
+
+        CompletableFuture<FrameProvider> initialLoad = pending.removeFirst();
+        initialLoad.complete(staticProvider(COLOR_A, new AtomicInteger()));
+        transport.clearSent();
+
+        CompletableFuture<Void> firstRefresh = engine.refresh("main");
+        CompletableFuture<FrameProvider> firstReload = pending.removeFirst();
+
+        CompletableFuture<Void> secondRefresh = engine.refresh("main");
+        CompletableFuture<FrameProvider> secondReload = pending.removeFirst();
+
+        assertThat(firstRefresh).isNotDone();
+        assertThat(secondRefresh).isNotDone();
+
+        ticker.advance(Duration.ofMillis(100));
+        secondReload.complete(staticProvider(COLOR_B, new AtomicInteger()));
+
+        assertThat(secondRefresh).isCompleted();
+        assertThat(transport.sentPatchesFor(PLAYER_A))
+                .isNotEmpty()
+                .allSatisfy(patch -> assertThat(patch.indices()).containsOnly(COLOR_B));
+
+        transport.clearSent();
+        ticker.advance(Duration.ofMillis(100));
+        firstReload.complete(staticProvider(COLOR_A, staleClosed));
+
+        assertThat(firstRefresh).isCompleted();
+        assertThat(staleClosed.get()).isEqualTo(1);
+        assertThat(transport.sentPatchesFor(PLAYER_A)).isEmpty();
+    }
+
+    private static FrameProvider staticProvider(byte color, AtomicInteger closedCounter) {
+        var frame = new IndexedFrame(1, 1, FrameFixtures.solid(1, color));
+        return new PushedFrameProvider() {
+            @Override
+            public void start(FrameReceiver receiver) {
+                receiver.submit(frame);
+            }
+
+            @Override
+            public void close() {
+                closedCounter.incrementAndGet();
+            }
+        };
+    }
+
     private static System.Logger noopLogger() {
         return new System.Logger() {
             @Override

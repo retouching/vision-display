@@ -103,4 +103,19 @@ final class BukkitBackendArchitectureTest {
             .dependOnClassesThat()
             .haveFullyQualifiedName("org.bukkit.event.player.PlayerMoveEvent")
             .allowEmptyShould(true);
+
+    @ArchTest
+    static final ArchRule NO_PACKET_EVENTS_LIFECYCLE = noClasses()
+            .should()
+            .callMethodWhere(com.tngtech.archunit.core.domain.JavaCall.Predicates.target(
+                    com.tngtech.archunit.core.domain.AccessTarget.Predicates.declaredIn(
+                                    com.github.retrooper.packetevents.PacketEvents.class)
+                            .and(com.tngtech.archunit.core.domain.properties.HasName.Predicates.name("setAPI"))))
+            .orShould()
+            .callMethodWhere(com.tngtech.archunit.core.domain.JavaCall.Predicates.target(
+                    com.tngtech.archunit.core.domain.AccessTarget.Predicates.declaredIn(
+                                    com.github.retrooper.packetevents.PacketEventsAPI.class)
+                            .and(com.tngtech.archunit.core.domain.properties.HasName.Predicates.nameMatching(
+                                    "load|init|terminate"))))
+            .allowEmptyShould(true);
 }

@@ -196,8 +196,17 @@ public final class Engine {
      * active screens and content groups so no providers leak and viewer item frames are cleaned up (P8).
      */
     public void stop() {
+        stop(ticker.nanos() + SHUTDOWN_WAIT.toNanos());
+    }
+
+    /**
+     * Stops the clock thread, stops the broadcast pool within {@code deadlineNanos}, and synchronously destroys all
+     * active screens and content groups (P8).
+     *
+     * @param deadlineNanos shared monotonic shutdown deadline from the engine's {@link Ticker}
+     */
+    public void stop(long deadlineNanos) {
         stopped = true;
-        long deadlineNanos = ticker.nanos() + SHUTDOWN_WAIT.toNanos();
 
         if (clockThread != null) {
             clockThread.stop(deadlineNanos);
@@ -290,7 +299,55 @@ public final class Engine {
     public ScreenLayout createScreen(String ownerKey, ScreenSpec spec, int firstEntityId) {
         Objects.requireNonNull(ownerKey, "ownerKey");
         Objects.requireNonNull(spec, "spec");
+        validateScreenCreation(spec);
 
+        ScreenGeometry geometry = spec.geometry();
+        String normalizedId = normalizeId(spec.id());
+        int firstMapId = nextMapId.getAndAdd(geometry.mapCount());
+        ScreenLayout layout = ScreenLayout.create(geometry, firstEntityId, firstMapId);
+
+        return registerScreen(ownerKey, spec, normalizedId, layout);
+    }
+
+    /**
+     * Creates and registers a screen with explicit virtual entity ids (one per map slot), validating size and screen
+     * count limits (S15).
+     *
+     * @param ownerKey opaque identifier of the owning plugin
+     * @param spec the screen specification
+     * @param entityIds explicit virtual entity ids allocated by the backend, length {@code spec.geometry().mapCount()}
+     * @return the computed screen layout
+     * @throws IllegalArgumentException if screen dimensions exceed configured limits, {@code entityIds.length} does
+     *     not match map count, or the id is already in use
+     * @throws IllegalStateException if the maximum number of screens has been reached
+     */
+    public ScreenLayout createScreen(String ownerKey, ScreenSpec spec, int[] entityIds) {
+        Objects.requireNonNull(ownerKey, "ownerKey");
+        Objects.requireNonNull(spec, "spec");
+        Objects.requireNonNull(entityIds, "entityIds");
+        validateScreenCreation(spec);
+
+        ScreenGeometry geometry = spec.geometry();
+        int mapCount = geometry.mapCount();
+        if (entityIds.length != mapCount) {
+            throw new IllegalArgumentException(
+                    "entityIds length mismatch: expected " + mapCount + ", found " + entityIds.length);
+        }
+
+        String normalizedId = normalizeId(spec.id());
+        int firstMapId = nextMapId.getAndAdd(mapCount);
+        int[] mapIds = new int[mapCount];
+
+        for (int i = 0; i < mapCount; i++) {
+            mapIds[i] = firstMapId + i;
+        }
+
+        ScreenLayout layout = ScreenLayout.create(geometry, entityIds, mapIds);
+
+        return registerScreen(ownerKey, spec, normalizedId, layout);
+    }
+
+    private void validateScreenCreation(ScreenSpec spec) {
         ScreenGeometry geometry = spec.geometry();
         if (geometry.columns() > settings.maxScreenColumns() || geometry.rows() > settings.maxScreenRows()) {
             throw new IllegalArgumentException("screen size " + geometry.columns() + "x" + geometry.rows()
@@ -300,10 +357,9 @@ public final class Engine {
         if (screens.size() >= settings.maxScreens()) {
             throw new IllegalStateException("maximum screen count reached: " + settings.maxScreens());
         }
+    }
 
-        String normalizedId = normalizeId(spec.id());
-        int firstMapId = nextMapId.getAndAdd(geometry.mapCount());
-        ScreenLayout layout = ScreenLayout.create(geometry, firstEntityId, firstMapId);
+    private ScreenLayout registerScreen(String ownerKey, ScreenSpec spec, String normalizedId, ScreenLayout layout) {
         var screen = new EngineScreen(spec.id(), ownerKey, layout, spec.viewDistance(), spec.updateDistance());
 
         if (screens.putIfAbsent(normalizedId, screen) != null) {
@@ -468,17 +524,33 @@ public final class Engine {
     }
 
     /**
-     * Triggers a refresh on all active content groups of {@code screenId}.
+     * Triggers a reload on all active content groups of {@code screenId}.
      *
      * @param screenId the screen identifier
+     * @return a future completing when all active group reloads finish, or failing with the resolution error
      */
-    public void refresh(String screenId) {
+    public CompletableFuture<Void> refresh(String screenId) {
         Objects.requireNonNull(screenId, "screenId");
         EngineScreen screen = requireScreen(screenId);
 
-        for (ContentGroup group : screen.groups.values()) {
+        List<CompletableFuture<Void>> reloads = new ArrayList<>();
+
+        for (Map.Entry<ResolvedSource, ContentGroup> entry : List.copyOf(screen.groups.entrySet())) {
+            ContentGroup group = entry.getValue();
+            if (group.isClosed()) {
+                continue;
+            }
+
+            long generation = group.advanceGeneration();
             group.postRefresh();
+            reloads.add(resolveIntoGroup(screen, group, entry.getKey(), generation));
         }
+
+        if (reloads.isEmpty()) {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        return CompletableFuture.allOf(reloads.toArray(CompletableFuture[]::new));
     }
 
     /**
@@ -800,15 +872,16 @@ public final class Engine {
 
             if (inserted) {
                 wakeClock();
-                return new GroupResolution(candidate, resolveIntoGroup(screen, candidate, resolved));
+                return new GroupResolution(
+                        candidate, resolveIntoGroup(screen, candidate, resolved, candidate.generation()));
             }
 
             canvasMemoryBytes.addAndGet(-requiredBytes);
         }
     }
 
-    private CompletableFuture<Void> resolveIntoGroup(EngineScreen screen, ContentGroup group, ResolvedSource resolved) {
-        long generation = group.generation();
+    private CompletableFuture<Void> resolveIntoGroup(
+            EngineScreen screen, ContentGroup group, ResolvedSource resolved, long generation) {
         var context = new SourceContext(screen.layout, palette);
         CompletableFuture<FrameProvider> future = resolvers.resolve(resolved.source(), context);
 

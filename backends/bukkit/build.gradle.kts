@@ -10,4 +10,8 @@ dependencies {
     compileOnly(libs.netty.transport)
 
     testImplementation(testFixtures(project(":api")))
+    testImplementation(testFixtures(project(":core")))
+    testImplementation(libs.spigot.api)
+    testImplementation(libs.packetevents.spigot)
+    testImplementation(libs.netty.transport)
 }
