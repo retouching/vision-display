@@ -13,6 +13,12 @@ val shadowJarTask =
         archiveBaseName = if (isPluginModule) "VisionDisplay" else "vision-display-cli"
         archiveClassifier = ""
 
+        if (!isPluginModule) {
+            manifest {
+                attributes["Main-Class"] = "party.maigo.visiondisplay.cli.VisionDisplayCli"
+            }
+        }
+
         filesMatching("META-INF/services/**") {
             duplicatesStrategy = DuplicatesStrategy.INCLUDE
         }
