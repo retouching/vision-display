@@ -14,7 +14,15 @@
  * limitations under the License.
  */
 
-/** Public API of Vision Display. */
+/**
+ * Entry point and core screen types of the Vision Display public Java API.
+ *
+ * <p>Third-party plugins obtain the active {@link party.maigo.visiondisplay.api.ScreenService} through
+ * {@link party.maigo.visiondisplay.api.VisionDisplay#service()} and create packet-only map screens without holding
+ * server or player references.
+ *
+ * @since 0.1.0
+ */
 @NullMarked
 package party.maigo.visiondisplay.api;
 

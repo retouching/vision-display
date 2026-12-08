@@ -22,6 +22,7 @@ dependencies {
     implementation(libs.plugin.errorprone)
     implementation(libs.plugin.shadow)
     implementation(libs.plugin.maven.publish)
+    implementation(libs.plugin.japicmp)
 }
 
 tasks.register("resolveAndLockAll") {

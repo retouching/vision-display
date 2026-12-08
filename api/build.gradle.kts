@@ -9,5 +9,6 @@ dependencies {
     compileOnlyApi(libs.jetbrains.annotations)
     compileOnly(libs.spigot.api)
 
+    testImplementation(libs.spigot.api)
     testFixturesApi(libs.archunit.junit6)
 }

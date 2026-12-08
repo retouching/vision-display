@@ -17,11 +17,13 @@
 package party.maigo.visiondisplay.api.architecture;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
+import org.bukkit.Bukkit;
 
 @AnalyzeClasses(
         packages = ApiArchitectureTest.ROOT_PACKAGE,
@@ -87,5 +89,14 @@ final class ApiArchitectureTest {
             .onlyDependOnClassesThat()
             .resideInAnyPackage(
                     ROOT_PACKAGE + "..", "java..", "org.bukkit..", "org.jspecify..", "org.jetbrains.annotations..")
+            .allowEmptyShould(true);
+
+    @ArchTest
+    static final ArchRule BUKKIT_ONLY_IN_VISION_DISPLAY = noClasses()
+            .that()
+            .doNotHaveSimpleName("VisionDisplay")
+            .should()
+            .dependOnClassesThat()
+            .belongToAnyOf(Bukkit.class)
             .allowEmptyShould(true);
 }

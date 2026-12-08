@@ -1,7 +1,9 @@
 import java.io.File
+import me.champeau.gradle.japicmp.JapicmpTask
 
 plugins {
     id("com.vanniktech.maven.publish")
+    id("me.champeau.gradle.japicmp")
 }
 
 val sourceSets = extensions.getByType<SourceSetContainer>()
@@ -26,8 +28,43 @@ tasks.named<Javadoc>("javadoc") {
     doclet.encoding = "UTF-8"
 }
 
+val catalog = extensions.getByType<VersionCatalogsExtension>().named("libs")
+val baselineVersionString = catalog.findVersion("api-baseline").map { it.requiredVersion }.orElse(null)
+
+fun registerJapicmpTask(baseline: String?): TaskProvider<*> {
+    if (baseline == null) {
+        return tasks.register("japicmp") {
+            onlyIf("a baseline version is published") { false }
+        }
+    }
+
+    return tasks.register<JapicmpTask>("japicmp") {
+        val baselineDependency = dependencies.create("party.maigo.visiondisplay:api:$baseline")
+        val baselineConfiguration =
+            configurations.detachedConfiguration(baselineDependency).apply {
+                isTransitive = false
+            }
+        oldClasspath.from(baselineConfiguration)
+        newClasspath.from(tasks.named("jar"))
+
+        onlyBinaryIncompatibleModified.set(true)
+        failOnModification.set(true)
+        failOnSourceIncompatibility.set(true)
+        annotationExcludes.set(
+            listOf(
+                "@org.jetbrains.annotations.ApiStatus.Experimental",
+                "@org.jetbrains.annotations.ApiStatus.Internal",
+            )
+        )
+
+        txtOutputFile.set(layout.buildDirectory.file("reports/japicmp/api.txt"))
+    }
+}
+
+val japicmp = registerJapicmpTask(baselineVersionString)
+
 tasks.named("check") {
-    dependsOn(tasks.named("javadoc"), tasks.named(snippets.compileJavaTaskName))
+    dependsOn(tasks.named("javadoc"), tasks.named(snippets.compileJavaTaskName), japicmp)
 }
 
 mavenPublishing {
