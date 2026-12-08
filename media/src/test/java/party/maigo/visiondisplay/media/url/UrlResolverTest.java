@@ -46,11 +46,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import party.maigo.visiondisplay.api.ScreenFacing;
 import party.maigo.visiondisplay.api.ScreenGeometry;
+import party.maigo.visiondisplay.api.ScreenSpec;
 import party.maigo.visiondisplay.api.source.ContentSource;
 import party.maigo.visiondisplay.api.source.RenderOptions;
 import party.maigo.visiondisplay.api.source.UrlSource;
 import party.maigo.visiondisplay.api.source.UrlTemplate;
 import party.maigo.visiondisplay.core.canvas.Canvas;
+import party.maigo.visiondisplay.core.engine.Engine;
+import party.maigo.visiondisplay.core.engine.EngineSettings;
+import party.maigo.visiondisplay.core.engine.RecordingEngineListener;
 import party.maigo.visiondisplay.core.geometry.ScreenLayout;
 import party.maigo.visiondisplay.core.palette.CoreMapPalette;
 import party.maigo.visiondisplay.core.provider.FrameProvider;
@@ -59,6 +63,9 @@ import party.maigo.visiondisplay.core.provider.IndexedFrame;
 import party.maigo.visiondisplay.core.provider.PushedFrameProvider;
 import party.maigo.visiondisplay.core.provider.SourceContext;
 import party.maigo.visiondisplay.core.schedule.Cancellable;
+import party.maigo.visiondisplay.core.schedule.FakeTaskScheduler;
+import party.maigo.visiondisplay.core.transport.FakeTransport;
+import party.maigo.visiondisplay.core.viewer.PlayerSnapshot;
 import party.maigo.visiondisplay.media.MediaSettings;
 import party.maigo.visiondisplay.media.decode.ImageDecoder;
 import party.maigo.visiondisplay.media.file.ImageConverter;
@@ -254,6 +261,78 @@ final class UrlResolverTest {
 
             pushed.close();
         } finally {
+            resolver.stop(System.nanoTime() + Duration.ofSeconds(2).toNanos());
+        }
+    }
+
+    @Test
+    void engineAndUrlResolverExpandGlobalTemplatePerViewerAndDeliverDistinctImages() throws Exception {
+        byte[] redPng = pngBytes(16, 16, 0xFFFF0000);
+        byte[] bluePng = pngBytes(16, 16, 0xFF0000FF);
+        UUID world = UUID.randomUUID();
+        UUID alice = UUID.randomUUID();
+        UUID bob = UUID.randomUUID();
+
+        server.createContext("/player/" + alice + "/Alice.png", exchange -> {
+            exchange.sendResponseHeaders(200, redPng.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(redPng);
+            }
+        });
+        server.createContext("/player/" + bob + "/Bob.png", exchange -> {
+            exchange.sendResponseHeaders(200, bluePng.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(bluePng);
+            }
+        });
+
+        var scheduler = new ManualRefreshScheduler();
+        UrlResolver resolver = createResolver(UrlSettings.defaults(), scheduler);
+        var transport = new FakeTransport();
+        var listener = new RecordingEngineListener();
+        var engine = new Engine(
+                EngineSettings.defaults(),
+                PALETTE,
+                transport,
+                new FakeTaskScheduler(),
+                System::nanoTime,
+                listener,
+                NOOP_LOGGER);
+        engine.resolvers().register(resolver);
+        engine.start();
+
+        try {
+            var geometry = new ScreenGeometry(world, 0, 64, 0, ScreenFacing.SOUTH, 1, 1);
+            engine.createScreen("owner", ScreenSpec.builder("avatars", geometry).build(), 100);
+            engine.setGlobalSource(
+                            "avatars",
+                            ContentSource.url(
+                                    UrlTemplate.parse("http://127.0.0.1:" + port + "/player/{uuid}/{name}.png"),
+                                    RenderOptions.defaults()))
+                    .join();
+
+            engine.onPlayerSample(new PlayerSnapshot(alice, "Alice", world, 0.5, 64.5, 5.5));
+            engine.onPlayerSample(new PlayerSnapshot(bob, "Bob", world, 1.5, 64.5, 5.5));
+
+            long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+            while ((transport.sentPatchesFor(alice).isEmpty()
+                            || transport.sentPatchesFor(bob).isEmpty()
+                            || transport.sentPatchesFor(alice).getLast().indices()[0] == 0
+                            || transport.sentPatchesFor(bob).getLast().indices()[0] == 0)
+                    && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+
+            assertThat(listener.errors()).isEmpty();
+            assertThat(transport.sentPatchesFor(alice)).isNotEmpty();
+            assertThat(transport.sentPatchesFor(bob)).isNotEmpty();
+            byte alicePixel = transport.sentPatchesFor(alice).getLast().indices()[0];
+            byte bobPixel = transport.sentPatchesFor(bob).getLast().indices()[0];
+            assertThat(alicePixel).isNotZero();
+            assertThat(bobPixel).isNotZero();
+            assertThat(alicePixel).isNotEqualTo(bobPixel);
+        } finally {
+            engine.stop();
             resolver.stop(System.nanoTime() + Duration.ofSeconds(2).toNanos());
         }
     }

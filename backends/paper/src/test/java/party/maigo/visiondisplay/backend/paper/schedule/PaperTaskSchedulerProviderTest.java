@@ -123,7 +123,7 @@ final class PaperTaskSchedulerProviderTest {
         assertThat(scheduled.periodTicks()).isEqualTo(4L);
 
         scheduled.tick();
-        assertThat(samples).containsExactly(new PlayerView(PLAYER_ID, WORLD_ID, 12.5, 64.0, -3.5));
+        assertThat(samples).containsExactly(new PlayerView(PLAYER_ID, "Alice", WORLD_ID, 12.5, 64.0, -3.5));
         assertThat(retiredCount.get()).isZero();
 
         scheduled.retire();
@@ -332,6 +332,7 @@ final class PaperTaskSchedulerProviderTest {
                     new Class<?>[] {Player.class},
                     (proxy, method, args) -> switch (method.getName()) {
                         case "isOnline" -> online.get();
+                        case "getName" -> "Alice";
                         case "getLocation" -> location;
                         case "getScheduler" -> entityScheduler;
                         default -> throw new UnsupportedOperationException(method.getName());

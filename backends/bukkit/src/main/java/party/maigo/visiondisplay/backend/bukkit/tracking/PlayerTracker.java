@@ -16,6 +16,7 @@
 
 package party.maigo.visiondisplay.backend.bukkit.tracking;
 
+import com.google.errorprone.annotations.concurrent.GuardedBy;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -263,14 +264,11 @@ public final class PlayerTracker {
         private final UUID playerId;
         private final ReentrantLock lock = new ReentrantLock();
 
-        /** Guarded by {@link #lock}. */
-        private UUID worldId;
+        @GuardedBy("lock") private UUID worldId;
 
-        /** Guarded by {@link #lock}. */
-        private long periodTicks;
+        @GuardedBy("lock") private long periodTicks;
 
-        /** Guarded by {@link #lock}. */
-        private @Nullable Cancellable sampling;
+        @GuardedBy("lock") private @Nullable Cancellable sampling;
 
         private TrackedPlayer(UUID playerId, UUID worldId) {
             this.playerId = playerId;
@@ -336,7 +334,7 @@ public final class PlayerTracker {
             }
         }
 
-        private void schedule(long period, PlayerTracker tracker) {
+        @GuardedBy("lock") private void schedule(long period, PlayerTracker tracker) {
             this.periodTicks = period;
             Cancellable handle = tracker.startSamplingTask(this, period);
 
@@ -349,7 +347,7 @@ public final class PlayerTracker {
             this.sampling = handle;
         }
 
-        private void cancelCurrent() {
+        @GuardedBy("lock") private void cancelCurrent() {
             Cancellable current = this.sampling;
             this.sampling = null;
             this.periodTicks = 0L;

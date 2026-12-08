@@ -130,8 +130,14 @@ public final class BukkitTaskScheduler implements TaskScheduler {
                                 return;
                             }
 
+                            String playerName = player.getName();
                             onSample.accept(new PlayerView(
-                                    playerId, world.getUID(), location.getX(), location.getY(), location.getZ()));
+                                    playerId,
+                                    playerName != null ? playerName : "",
+                                    world.getUID(),
+                                    location.getX(),
+                                    location.getY(),
+                                    location.getZ()));
                         }),
                         0L,
                         periodTicks);

@@ -43,6 +43,7 @@ import party.maigo.visiondisplay.api.source.ContentSource;
 import party.maigo.visiondisplay.api.source.ImageSource;
 import party.maigo.visiondisplay.api.source.RenderOptions;
 import party.maigo.visiondisplay.core.engine.Engine;
+import party.maigo.visiondisplay.core.engine.MemoryBudget;
 import party.maigo.visiondisplay.core.provider.FrameProvider;
 import party.maigo.visiondisplay.core.provider.IndexedFrame;
 import party.maigo.visiondisplay.core.provider.SourceContext;
@@ -50,7 +51,6 @@ import party.maigo.visiondisplay.core.provider.SourceResolver;
 import party.maigo.visiondisplay.core.schedule.Ticker;
 import party.maigo.visiondisplay.media.MediaSettings;
 import party.maigo.visiondisplay.media.decode.ImageDecoder;
-import party.maigo.visiondisplay.media.gif.AnimationMemoryBudget;
 import party.maigo.visiondisplay.media.gif.DecodedGif;
 import party.maigo.visiondisplay.media.gif.GifDecoder;
 import party.maigo.visiondisplay.media.gif.GifFrameProvider;
@@ -99,9 +99,10 @@ public final class ImageResolver implements SourceResolver {
         this.logger = Objects.requireNonNull(logger, "logger");
         this.fileReader = new BoundedFileReader();
         Semaphore decodePermits = decodeSemaphore(settings);
+        MemoryBudget budget = new MemoryBudget(settings.maxCacheBytes());
         this.converter = new ImageConverter(new ImageDecoder(settings.maxImagePixels(), decodePermits));
-        this.gifDecoder = createGifDecoder(settings, decodePermits);
-        this.cache = new FrameCache(settings.maxCacheBytes());
+        this.gifDecoder = createGifDecoder(settings, decodePermits, budget, this.converter);
+        this.cache = new FrameCache(settings.maxCacheBytes(), budget);
         this.managedIoExecutor = createIoExecutor();
         this.managedMediaExecutor = createMediaPool(settings.mediaThreads(), logger);
         this.ioExecutor = this.managedIoExecutor;
@@ -118,14 +119,34 @@ public final class ImageResolver implements SourceResolver {
      * @param logger injected logger
      */
     public ImageResolver(MediaSettings settings, Executor ioExecutor, Ticker ticker, System.Logger logger) {
+        this(settings, ioExecutor, new MemoryBudget(settings.maxCacheBytes()), ticker, logger);
+    }
+
+    /**
+     * Creates a production {@code ImageResolver} reusing an external virtual-thread I/O executor and unified S17
+     * {@link MemoryBudget} while managing the single bounded media CPU pool (P7, P8, P18, S17).
+     *
+     * @param settings validated media settings
+     * @param ioExecutor shared virtual-thread I/O executor owned by the caller
+     * @param memoryBudget unified S17 memory budget shared across canvases, caches and animations
+     * @param ticker monotonic time source used for shutdown deadlines
+     * @param logger injected logger
+     */
+    public ImageResolver(
+            MediaSettings settings,
+            Executor ioExecutor,
+            MemoryBudget memoryBudget,
+            Ticker ticker,
+            System.Logger logger) {
         this.settings = Objects.requireNonNull(settings, "settings");
         this.ticker = Objects.requireNonNull(ticker, "ticker");
         this.logger = Objects.requireNonNull(logger, "logger");
         this.fileReader = new BoundedFileReader();
         Semaphore decodePermits = decodeSemaphore(settings);
+        Objects.requireNonNull(memoryBudget, "memoryBudget");
         this.converter = new ImageConverter(new ImageDecoder(settings.maxImagePixels(), decodePermits));
-        this.gifDecoder = createGifDecoder(settings, decodePermits);
-        this.cache = new FrameCache(settings.maxCacheBytes());
+        this.gifDecoder = createGifDecoder(settings, decodePermits, memoryBudget, this.converter);
+        this.cache = new FrameCache(settings.maxCacheBytes(), memoryBudget);
         this.managedIoExecutor = null;
         this.managedMediaExecutor = createMediaPool(settings.mediaThreads(), logger);
         this.ioExecutor = Objects.requireNonNull(ioExecutor, "ioExecutor");
@@ -134,14 +155,25 @@ public final class ImageResolver implements SourceResolver {
 
     ImageResolver(
             MediaSettings settings, Ticker ticker, System.Logger logger, Executor ioExecutor, Executor mediaExecutor) {
+        this(settings, new MemoryBudget(settings.maxCacheBytes()), ticker, logger, ioExecutor, mediaExecutor);
+    }
+
+    ImageResolver(
+            MediaSettings settings,
+            MemoryBudget memoryBudget,
+            Ticker ticker,
+            System.Logger logger,
+            Executor ioExecutor,
+            Executor mediaExecutor) {
         this.settings = Objects.requireNonNull(settings, "settings");
         this.ticker = Objects.requireNonNull(ticker, "ticker");
         this.logger = Objects.requireNonNull(logger, "logger");
         this.fileReader = new BoundedFileReader();
         Semaphore decodePermits = decodeSemaphore(settings);
+        Objects.requireNonNull(memoryBudget, "memoryBudget");
         this.converter = new ImageConverter(new ImageDecoder(settings.maxImagePixels(), decodePermits));
-        this.gifDecoder = createGifDecoder(settings, decodePermits);
-        this.cache = new FrameCache(settings.maxCacheBytes());
+        this.gifDecoder = createGifDecoder(settings, decodePermits, memoryBudget, this.converter);
+        this.cache = new FrameCache(settings.maxCacheBytes(), memoryBudget);
         this.managedIoExecutor = null;
         this.managedMediaExecutor = null;
         this.ioExecutor = Objects.requireNonNull(ioExecutor, "ioExecutor");
@@ -221,10 +253,28 @@ public final class ImageResolver implements SourceResolver {
                             () -> fileReader.readBounded(file, settings.maxLocalFileBytes()), ioExecutor)
                     .thenApplyAsync(bytes -> decodeAsset(bytes, options, columns, rows, palette), mediaExecutor)
                     .orTimeout(LOAD_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)
-                    .whenComplete((asset, failure) -> finishLoad(key, target, asset, failure));
+                    .whenComplete((asset, failure) -> dispatchFinishLoad(key, target, asset, failure));
         } catch (RejectedExecutionException rejected) {
             finishLoad(key, target, null, new SourceLoadException("media pool busy: load queue full", rejected));
         }
+    }
+
+    private void dispatchFinishLoad(
+            FrameCache.Key key,
+            CompletableFuture<DecodedAsset> target,
+            @Nullable DecodedAsset asset,
+            @Nullable Throwable failure) {
+        if (failure instanceof TimeoutException) {
+            try {
+                ioExecutor.execute(() -> finishLoad(key, target, asset, failure));
+                return;
+            } catch (RejectedExecutionException rejected) {
+                finishLoad(key, target, asset, failure);
+                return;
+            }
+        }
+
+        finishLoad(key, target, asset, failure);
     }
 
     private DecodedAsset decodeAsset(byte[] bytes, RenderOptions options, int columns, int rows, MapPalette palette) {
@@ -278,15 +328,15 @@ public final class ImageResolver implements SourceResolver {
         };
     }
 
-    private static GifDecoder createGifDecoder(MediaSettings settings, Semaphore decodePermits) {
-        var budget = new AnimationMemoryBudget(settings.maxCacheBytes());
-
+    private static GifDecoder createGifDecoder(
+            MediaSettings settings, Semaphore decodePermits, MemoryBudget budget, ImageConverter converter) {
         return new GifDecoder(
                 settings.maxImagePixels(),
                 settings.maxGifFrames(),
                 settings.maxAnimationMemoryBytes(),
                 budget,
-                decodePermits);
+                decodePermits,
+                converter::paletteTable);
     }
 
     /**

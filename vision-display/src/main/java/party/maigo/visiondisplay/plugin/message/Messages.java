@@ -148,6 +148,67 @@ public final class Messages {
                         "source", source));
     }
 
+    /** Formats the screen-info header. */
+    public String screenInfoHeader(String id) {
+        return prefixed("screen-info-header", Map.of("id", id));
+    }
+
+    /** Formats the screen-info geometry line without the prefix. */
+    public String screenInfoGeometry(String size, String facing, int x, int y, int z, String world) {
+        return raw(
+                "screen-info-geometry",
+                Map.of(
+                        "size",
+                        size,
+                        "facing",
+                        facing,
+                        "x",
+                        Integer.toString(x),
+                        "y",
+                        Integer.toString(y),
+                        "z",
+                        Integer.toString(z),
+                        "world",
+                        world));
+    }
+
+    /** Formats the screen-info global source line without the prefix (redacted per S11). */
+    public String screenInfoSource(String source) {
+        return raw("screen-info-source", Map.of("source", source));
+    }
+
+    /** Formats the screen-info viewer counts line without the prefix. */
+    public String screenInfoViewers(int active, int paused, int groups) {
+        return raw(
+                "screen-info-viewers",
+                Map.of(
+                        "active", Integer.toString(active),
+                        "paused", Integer.toString(paused),
+                        "groups", Integer.toString(groups)));
+    }
+
+    /** Formats the screen-info runtime statistics line without the prefix. */
+    public String screenInfoStats(String fps, long framesSent, long framesDropped, long bytesSent) {
+        return raw(
+                "screen-info-stats",
+                Map.of(
+                        "fps", fps,
+                        "frames_sent", Long.toString(framesSent),
+                        "frames_dropped", Long.toString(framesDropped),
+                        "bytes_sent", Long.toString(bytesSent)));
+    }
+
+    /** Formats the screen-info playback line without the prefix. */
+    public String screenInfoPlayback(String state, String position, String duration, boolean looping) {
+        return raw(
+                "screen-info-playback",
+                Map.of(
+                        "state", state,
+                        "position", position,
+                        "duration", duration,
+                        "looping", Boolean.toString(looping)));
+    }
+
     /** Formats the image-source confirmation message. */
     public String sourceSetImage(String id, String file) {
         return prefixed("source-set-image", Map.of("id", id, "file", file));

@@ -83,7 +83,7 @@ final class BukkitTaskSchedulerTest {
                 scheduler.runForPlayerRepeating(PLAYER_ID, samples::add, retiredCount::incrementAndGet, 4L);
 
         tasks.getFirst().run();
-        assertThat(samples).containsExactly(new PlayerView(PLAYER_ID, WORLD_ID, 12.5, 64.0, -3.5));
+        assertThat(samples).containsExactly(new PlayerView(PLAYER_ID, "Alice", WORLD_ID, 12.5, 64.0, -3.5));
         assertThat(retiredCount.get()).isZero();
 
         online.set(false);
@@ -183,6 +183,7 @@ final class BukkitTaskSchedulerTest {
                 new Class<?>[] {Player.class},
                 (proxy, method, args) -> switch (method.getName()) {
                     case "isOnline" -> online.get();
+                    case "getName" -> "Alice";
                     case "getLocation" -> location;
                     default -> throw new UnsupportedOperationException(method.getName());
                 });

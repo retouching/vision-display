@@ -23,15 +23,17 @@ import java.util.UUID;
  * Immutable position snapshot of a player sampled on the server thread that owns that player (P2).
  *
  * @param playerId the player unique id
+ * @param playerName the player username sampled on the owning server thread
  * @param worldId the unique id of the world the player is in
  * @param x the player X coordinate
  * @param y the player Y coordinate
  * @param z the player Z coordinate
  */
-public record PlayerView(UUID playerId, UUID worldId, double x, double y, double z) {
+public record PlayerView(UUID playerId, String playerName, UUID worldId, double x, double y, double z) {
     /** Validates non-null identifiers. */
     public PlayerView {
         Objects.requireNonNull(playerId, "playerId");
+        Objects.requireNonNull(playerName, "playerName");
         Objects.requireNonNull(worldId, "worldId");
     }
 }

@@ -16,6 +16,7 @@
 
 package party.maigo.visiondisplay.core.transport;
 
+import com.google.errorprone.annotations.concurrent.GuardedBy;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -36,10 +37,15 @@ import party.maigo.visiondisplay.core.viewer.ByteBudget;
  */
 public final class FakeTransport implements Transport {
     private final ReentrantLock lock = new ReentrantLock();
-    private final Set<UUID> unwritable = new HashSet<>();
-    private final Map<UUID, List<ScreenLayout>> spawned = new HashMap<>();
-    private final Map<UUID, List<ScreenLayout>> destroyed = new HashMap<>();
-    private final Map<UUID, List<List<MapPatch>>> sentBundles = new HashMap<>();
+
+    @GuardedBy("lock") private final Set<UUID> unwritable = new HashSet<>();
+
+    @GuardedBy("lock") private final Map<UUID, List<ScreenLayout>> spawned = new HashMap<>();
+
+    @GuardedBy("lock") private final Map<UUID, List<ScreenLayout>> destroyed = new HashMap<>();
+
+    @GuardedBy("lock") private final Map<UUID, List<List<MapPatch>>> sentBundles = new HashMap<>();
+
     private final AtomicInteger prepareCalls = new AtomicInteger();
     private final AtomicInteger openPrepared = new AtomicInteger();
 

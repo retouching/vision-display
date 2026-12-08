@@ -34,15 +34,15 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import org.jspecify.annotations.Nullable;
 import party.maigo.visiondisplay.api.ScreenGeometry;
 import party.maigo.visiondisplay.api.ScreenSpec;
 import party.maigo.visiondisplay.api.ScreenStats;
-import party.maigo.visiondisplay.api.exception.SourceRefusedException;
 import party.maigo.visiondisplay.api.palette.MapPalette;
 import party.maigo.visiondisplay.api.playback.PlaybackState;
 import party.maigo.visiondisplay.api.source.ContentSource;
+import party.maigo.visiondisplay.api.source.UrlSource;
+import party.maigo.visiondisplay.api.source.UrlTemplate;
 import party.maigo.visiondisplay.core.canvas.Canvas;
 import party.maigo.visiondisplay.core.geometry.ScreenLayout;
 import party.maigo.visiondisplay.core.group.ContentGroup;
@@ -91,7 +91,7 @@ public final class Engine {
     private final Executor broadcastExecutor;
 
     private final AtomicInteger nextMapId;
-    private final AtomicLong canvasMemoryBytes = new AtomicLong();
+    private final MemoryBudget memoryBudget;
     private final Map<String, EngineScreen> screens = new ConcurrentHashMap<>();
     private final Map<UUID, PlayerSnapshot> playerSnapshots = new ConcurrentHashMap<>();
     private final Set<ContentGroup> pendingDestroys = ConcurrentHashMap.newKeySet();
@@ -128,6 +128,7 @@ public final class Engine {
         this.groupConfig =
                 new GroupConfig(settings.maxFps(), settings.bandwidthPerViewerBytes(), settings.groupGrace());
         this.nextMapId = new AtomicInteger(settings.mapIdStart());
+        this.memoryBudget = new MemoryBudget(settings.maxTotalMemoryBytes());
 
         ThreadFactory factory = Thread.ofPlatform()
                 .name(BROADCAST_THREAD_PREFIX, 1)
@@ -167,6 +168,7 @@ public final class Engine {
         this.groupConfig =
                 new GroupConfig(settings.maxFps(), settings.bandwidthPerViewerBytes(), settings.groupGrace());
         this.nextMapId = new AtomicInteger(settings.mapIdStart());
+        this.memoryBudget = new MemoryBudget(settings.maxTotalMemoryBytes());
         this.managedBroadcastPool = null;
         this.clockThread = null;
         this.broadcastExecutor = Objects.requireNonNull(broadcastExecutor, "broadcastExecutor");
@@ -284,6 +286,15 @@ public final class Engine {
      */
     public TaskScheduler scheduler() {
         return scheduler;
+    }
+
+    /**
+     * Returns the unified S17 memory budget shared across engine canvases and media caches.
+     *
+     * @return the shared memory budget
+     */
+    public MemoryBudget memoryBudget() {
+        return memoryBudget;
     }
 
     /**
@@ -448,6 +459,10 @@ public final class Engine {
     /**
      * Sets the global content source of {@code screenId} and moves eligible viewers to its content group.
      *
+     * <p>When {@code source} is a {@link UrlSource} whose {@link UrlTemplate} contains per-player variables
+     * ({@code {uuid}} or {@code {name}}), resolution is deferred per viewer (P11) and expanded using each viewer's
+     * sampled username.
+     *
      * @param screenId the screen identifier
      * @param source the new global content source
      * @return a future completing when the source finishes resolving
@@ -459,6 +474,13 @@ public final class Engine {
         ResolvedSource resolved = ResolvedSource.of(source);
         screen.globalSource = resolved;
         screen.loopingOverride = null;
+
+        if (isTemplatedUrl(resolved)) {
+            List<CompletableFuture<Void>> loads = reassignViewers(screen, null);
+            return loads.isEmpty()
+                    ? CompletableFuture.completedFuture(null)
+                    : CompletableFuture.allOf(loads.toArray(CompletableFuture[]::new));
+        }
 
         CompletableFuture<Void> loadFuture =
                 ensureGroupAndResolve(screen, resolved).future();
@@ -500,8 +522,11 @@ public final class Engine {
         screen.playerSources.put(playerId, resolved);
 
         if (screen.viewerAssignments.containsKey(playerId)) {
+            PlayerSnapshot snapshot = playerSnapshots.get(playerId);
+            String playerName = snapshot != null ? snapshot.playerName() : "";
+            ResolvedSource target = expandForViewer(resolved, playerId, playerName);
             CompletableFuture<Void> loadFuture =
-                    ensureGroupAndResolve(screen, resolved).future();
+                    ensureGroupAndResolve(screen, target).future();
             reassignViewers(screen, playerId);
             return loadFuture;
         }
@@ -555,7 +580,7 @@ public final class Engine {
     }
 
     /**
-     * Sets the playback state on all active content groups of {@code screenId}.
+     * Sets the playback state on the global content group of {@code screenId}.
      *
      * @param screenId the screen identifier
      * @param state the target playback state
@@ -565,13 +590,17 @@ public final class Engine {
         Objects.requireNonNull(state, "state");
         EngineScreen screen = requireScreen(screenId);
 
-        for (ContentGroup group : screen.groups.values()) {
-            group.postPlaybackState(state);
+        ResolvedSource global = screen.globalSource;
+        if (global != null) {
+            ContentGroup group = screen.groups.get(global);
+            if (group != null && !group.isClosed()) {
+                group.postPlaybackState(state);
+            }
         }
     }
 
     /**
-     * Seeks all active content groups of {@code screenId} to {@code positionNanos}.
+     * Seeks the global content group of {@code screenId} to {@code positionNanos}.
      *
      * @param screenId the screen identifier
      * @param positionNanos the target playback position in nanoseconds
@@ -580,8 +609,12 @@ public final class Engine {
         Objects.requireNonNull(screenId, "screenId");
         EngineScreen screen = requireScreen(screenId);
 
-        for (ContentGroup group : screen.groups.values()) {
-            group.postSeek(positionNanos);
+        ResolvedSource global = screen.globalSource;
+        if (global != null) {
+            ContentGroup group = screen.groups.get(global);
+            if (group != null && !group.isClosed()) {
+                group.postSeek(positionNanos);
+            }
         }
     }
 
@@ -793,16 +826,20 @@ public final class Engine {
             return;
         }
 
-        ResolvedSource targetSource = screen.effectiveSource(playerId);
-        if (targetSource == null) {
+        ResolvedSource rawSource = screen.effectiveSource(playerId);
+        if (rawSource == null) {
             removeViewerFromScreen(screen, playerId, true);
             return;
         }
 
+        ResolvedSource targetSource = expandForViewer(rawSource, playerId, snapshot.playerName());
+
         if (current == null) {
             enterViewerIntoGroup(screen, playerId, targetSource, targetStatus);
         } else if (!current.source().equals(targetSource)) {
-            moveViewerBetweenGroups(screen, playerId, current.source(), targetSource, targetStatus);
+            CompletableFuture<Void> ignored = moveViewerBetweenGroups(
+                            screen, playerId, current.source(), targetSource, targetStatus)
+                    .exceptionally(failure -> null);
         } else if (current.status() != targetStatus) {
             screen.viewerAssignments.put(playerId, new ViewerAssignment(targetSource, targetStatus));
             ContentGroup group = screen.groups.get(targetSource);
@@ -819,13 +856,14 @@ public final class Engine {
         group.postViewerEnter(playerId, targetStatus);
     }
 
-    private void moveViewerBetweenGroups(
+    private CompletableFuture<Void> moveViewerBetweenGroups(
             EngineScreen screen,
             UUID playerId,
             ResolvedSource oldSource,
             ResolvedSource newSource,
             ViewerStatus targetStatus) {
-        ContentGroup newGroup = findOrCreateGroup(screen, newSource);
+        GroupResolution resolution = ensureGroupAndResolve(screen, newSource);
+        ContentGroup newGroup = resolution.group();
 
         ContentGroup oldGroup = screen.groups.get(oldSource);
         if (oldGroup != null) {
@@ -834,6 +872,8 @@ public final class Engine {
 
         screen.viewerAssignments.put(playerId, new ViewerAssignment(newSource, targetStatus));
         newGroup.postViewerTransferIn(playerId, targetStatus);
+
+        return resolution.future();
     }
 
     private void removeViewerFromScreen(EngineScreen screen, UUID playerId, boolean destroyFrames) {
@@ -858,7 +898,9 @@ public final class Engine {
         }
     }
 
-    private void reassignViewers(EngineScreen screen, @Nullable UUID onlyPlayerId) {
+    private List<CompletableFuture<Void>> reassignViewers(EngineScreen screen, @Nullable UUID onlyPlayerId) {
+        List<CompletableFuture<Void>> loads = new ArrayList<>();
+
         for (UUID playerId : List.copyOf(screen.viewerAssignments.keySet())) {
             if (onlyPlayerId != null && !onlyPlayerId.equals(playerId)) {
                 continue;
@@ -869,13 +911,22 @@ public final class Engine {
                 continue;
             }
 
-            ResolvedSource targetSource = screen.effectiveSource(playerId);
-            if (targetSource == null) {
+            ResolvedSource rawSource = screen.effectiveSource(playerId);
+            if (rawSource == null) {
                 removeViewerFromScreen(screen, playerId, true);
-            } else if (!current.source().equals(targetSource)) {
-                moveViewerBetweenGroups(screen, playerId, current.source(), targetSource, current.status());
+                continue;
+            }
+
+            PlayerSnapshot snapshot = playerSnapshots.get(playerId);
+            String playerName = snapshot != null ? snapshot.playerName() : "";
+            ResolvedSource targetSource = expandForViewer(rawSource, playerId, playerName);
+
+            if (!current.source().equals(targetSource)) {
+                loads.add(moveViewerBetweenGroups(screen, playerId, current.source(), targetSource, current.status()));
             }
         }
+
+        return loads;
     }
 
     private ContentGroup findOrCreateGroup(EngineScreen screen, ResolvedSource resolved) {
@@ -933,7 +984,7 @@ public final class Engine {
                 return new GroupResolution(candidate, resolveIntoGroup(screen, candidate, resolved, initialGeneration));
             }
 
-            canvasMemoryBytes.addAndGet(-requiredBytes);
+            memoryBudget.release(requiredBytes);
         }
     }
 
@@ -955,23 +1006,29 @@ public final class Engine {
     }
 
     private void reserveCanvasMemory(long bytes) {
-        while (true) {
-            long current = canvasMemoryBytes.get();
-            long next = current + bytes;
-
-            if (next > settings.maxTotalMemoryBytes()) {
-                throw new SourceRefusedException(
-                        "canvas memory budget exceeded: " + next + " > " + settings.maxTotalMemoryBytes());
-            }
-
-            if (canvasMemoryBytes.compareAndSet(current, next)) {
-                return;
-            }
-        }
+        memoryBudget.acquireOrThrow(bytes, "canvas memory budget exceeded");
     }
 
     private void releaseCanvasMemory(ContentGroup group) {
-        canvasMemoryBytes.addAndGet(-group.canvasMemoryBytes());
+        memoryBudget.release(group.canvasMemoryBytes());
+    }
+
+    private static boolean isTemplatedUrl(ResolvedSource resolved) {
+        return resolved.source() instanceof UrlSource urlSource
+                && urlSource.template().hasVariables();
+    }
+
+    private static ResolvedSource expandForViewer(ResolvedSource raw, UUID playerId, String playerName) {
+        if (!(raw.source() instanceof UrlSource urlSource)
+                || !urlSource.template().hasVariables()) {
+            return raw;
+        }
+
+        String expandedUrl = urlSource.template().expand(playerId, playerName);
+        UrlSource expandedSource =
+                new UrlSource(UrlTemplate.parse(expandedUrl), urlSource.refresh(), urlSource.options());
+
+        return ResolvedSource.of(expandedSource, expandedUrl);
     }
 
     private void wakeClock() {

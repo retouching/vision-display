@@ -25,6 +25,7 @@ import party.maigo.visiondisplay.api.ScreenService;
 import party.maigo.visiondisplay.backend.bukkit.service.BukkitScreenService;
 import party.maigo.visiondisplay.backend.bukkit.tracking.PlayerTracker;
 import party.maigo.visiondisplay.core.engine.Engine;
+import party.maigo.visiondisplay.core.engine.MemoryBudget;
 import party.maigo.visiondisplay.core.provider.ResolverRegistry;
 import party.maigo.visiondisplay.core.schedule.TaskScheduler;
 import party.maigo.visiondisplay.core.schedule.Ticker;
@@ -41,10 +42,12 @@ public final class BukkitEngine {
     private final TaskScheduler scheduler;
     private final PlayerTracker tracker;
     private final ExecutorService ioExecutor;
-    private final List<LongConsumer> stops;
+    private final List<LongConsumer> engineStops;
+    private final List<LongConsumer> ioAndEventStops;
     private final Ticker ticker;
     private final System.Logger logger;
-    private final AtomicBoolean stopped = new AtomicBoolean();
+    private final AtomicBoolean engineStopped = new AtomicBoolean();
+    private final AtomicBoolean ioStopped = new AtomicBoolean();
 
     BukkitEngine(
             Engine engine,
@@ -52,7 +55,8 @@ public final class BukkitEngine {
             TaskScheduler scheduler,
             PlayerTracker tracker,
             ExecutorService ioExecutor,
-            List<LongConsumer> stops,
+            List<LongConsumer> engineStops,
+            List<LongConsumer> ioAndEventStops,
             Ticker ticker,
             System.Logger logger) {
         this.engine = Objects.requireNonNull(engine, "engine");
@@ -60,7 +64,8 @@ public final class BukkitEngine {
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
         this.tracker = Objects.requireNonNull(tracker, "tracker");
         this.ioExecutor = Objects.requireNonNull(ioExecutor, "ioExecutor");
-        this.stops = List.copyOf(stops);
+        this.engineStops = List.copyOf(engineStops);
+        this.ioAndEventStops = List.copyOf(ioAndEventStops);
         this.ticker = Objects.requireNonNull(ticker, "ticker");
         this.logger = Objects.requireNonNull(logger, "logger");
     }
@@ -72,6 +77,15 @@ public final class BukkitEngine {
      */
     public Engine engine() {
         return engine;
+    }
+
+    /**
+     * Returns the unified S17 memory budget shared across canvases, caches and animations.
+     *
+     * @return the shared memory budget
+     */
+    public MemoryBudget memoryBudget() {
+        return engine.memoryBudget();
     }
 
     /**
@@ -128,14 +142,38 @@ public final class BukkitEngine {
     }
 
     /**
+     * Stops packet listeners, player tracking and the core {@link Engine} ({@code ClockThread}, broadcast pool and
+     * active content groups) while keeping {@link #ioExecutor()} and event dispatch alive so resolvers can shut down
+     * cleanly before I/O stops (P8).
+     *
+     * @param deadlineNanos monotonic deadline in nanoseconds from {@link Ticker}
+     */
+    public void stopEngine(long deadlineNanos) {
+        if (engineStopped.compareAndSet(false, true)) {
+            BukkitBootstrap.runStops(engineStops, deadlineNanos, logger);
+        }
+    }
+
+    /**
+     * Stops Bukkit event dispatch and the shared virtual-thread {@link #ioExecutor()} after resolvers have stopped
+     * (P8).
+     *
+     * @param deadlineNanos monotonic deadline in nanoseconds from {@link Ticker}
+     */
+    public void stopIoAndEvents(long deadlineNanos) {
+        if (ioStopped.compareAndSet(false, true)) {
+            BukkitBootstrap.runStops(ioAndEventStops, deadlineNanos, logger);
+        }
+    }
+
+    /**
      * Stops every started component in reverse startup order, waiting at most until {@code deadlineNanos}, isolating
      * any single step failure so subsequent stops still execute (P8).
      *
      * @param deadlineNanos monotonic deadline in nanoseconds from {@link Ticker}
      */
     public void stop(long deadlineNanos) {
-        if (stopped.compareAndSet(false, true)) {
-            BukkitBootstrap.runStops(stops, deadlineNanos, logger);
-        }
+        stopEngine(deadlineNanos);
+        stopIoAndEvents(deadlineNanos);
     }
 }

@@ -99,6 +99,8 @@ public final class BukkitBootstrap {
         Ticker ticker = System::nanoTime;
 
         Deque<LongConsumer> stops = new ArrayDeque<>();
+        Deque<LongConsumer> engineStops = new ArrayDeque<>();
+        Deque<LongConsumer> ioAndEventStops = new ArrayDeque<>();
 
         return runWithRollback(stops, ticker, logger, () -> {
             TaskScheduler scheduler = pickScheduler(plugin, logger);
@@ -106,37 +108,56 @@ public final class BukkitBootstrap {
 
             ExecutorService ioExecutor = Executors.newThreadPerTaskExecutor(
                     Thread.ofVirtual().name(IO_THREAD_PREFIX, 1).factory());
-            stops.addFirst(deadline -> stopExecutor(ioExecutor, "VisionDisplay-io", deadline, ticker, logger));
+            LongConsumer stopIo = deadline -> stopExecutor(ioExecutor, "VisionDisplay-io", deadline, ticker, logger);
+            stops.addFirst(stopIo);
+            ioAndEventStops.addFirst(stopIo);
 
             var events = new BukkitEvents(plugin, ticker, logger);
             events.start();
             stops.addFirst(events::stop);
+            ioAndEventStops.addFirst(events::stop);
 
             var engine = new Engine(settings, palette, transport, scheduler, ticker, events, logger);
             engine.start();
             stops.addFirst(engine::stop);
+            engineStops.addFirst(engine::stop);
 
             var tracker = new PlayerTracker(engine, scheduler);
-            stops.addFirst(ignored -> tracker.stop());
+            LongConsumer stopTracker = ignored -> tracker.stop();
+            stops.addFirst(stopTracker);
+            engineStops.addFirst(stopTracker);
 
             var service =
                     new BukkitScreenService(engine, events, tracker, ioExecutor, BukkitBootstrap::allocateEntityIds);
 
             var bukkitListener = new PlayerTrackingListener(tracker, service::removeScreensOfOwner);
             plugin.getServer().getPluginManager().registerEvents(bukkitListener, plugin);
-            stops.addFirst(ignored -> HandlerList.unregisterAll(bukkitListener));
+            LongConsumer stopBukkitListener = ignored -> HandlerList.unregisterAll(bukkitListener);
+            stops.addFirst(stopBukkitListener);
+            engineStops.addFirst(stopBukkitListener);
 
             PacketListenerCommon packetListener = packetEvents
                     .getEventManager()
                     .registerListener(new RespawnPacketListener(tracker::noteRespawn), PacketListenerPriority.MONITOR);
-            stops.addFirst(ignored -> packetEvents.getEventManager().unregisterListener(packetListener));
+            LongConsumer stopPacketListener =
+                    ignored -> packetEvents.getEventManager().unregisterListener(packetListener);
+            stops.addFirst(stopPacketListener);
+            engineStops.addFirst(stopPacketListener);
 
             for (Player online : plugin.getServer().getOnlinePlayers()) {
                 tracker.onPlayerJoin(online.getUniqueId(), online.getWorld().getUID());
             }
 
             return new BukkitEngine(
-                    engine, service, scheduler, tracker, ioExecutor, List.copyOf(stops), ticker, logger);
+                    engine,
+                    service,
+                    scheduler,
+                    tracker,
+                    ioExecutor,
+                    List.copyOf(engineStops),
+                    List.copyOf(ioAndEventStops),
+                    ticker,
+                    logger);
         });
     }
 

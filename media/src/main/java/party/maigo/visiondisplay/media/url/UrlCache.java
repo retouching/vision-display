@@ -16,6 +16,7 @@
 
 package party.maigo.visiondisplay.media.url;
 
+import com.google.errorprone.annotations.concurrent.GuardedBy;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -24,6 +25,7 @@ import java.util.Objects;
 import java.util.concurrent.locks.ReentrantLock;
 import org.jspecify.annotations.Nullable;
 import party.maigo.visiondisplay.api.source.RenderOptions;
+import party.maigo.visiondisplay.core.engine.MemoryBudget;
 import party.maigo.visiondisplay.core.provider.IndexedFrame;
 
 /**
@@ -115,9 +117,12 @@ final class UrlCache {
     }
 
     private final long maxBytes;
+    private final MemoryBudget totalBudget;
     private final ReentrantLock lock = new ReentrantLock();
-    private final LinkedHashMap<Key, Entry> entries = new LinkedHashMap<>(16, 0.75f, true);
-    private long currentBytes;
+
+    @GuardedBy("lock") private final LinkedHashMap<Key, Entry> entries = new LinkedHashMap<>(16, 0.75f, true);
+
+    @GuardedBy("lock") private long currentBytes;
 
     /**
      * Creates a URL cache bounded to {@code maxBytes} of decoded frame pixels.
@@ -125,11 +130,22 @@ final class UrlCache {
      * @param maxBytes maximum byte budget ({@code >= 1})
      */
     UrlCache(long maxBytes) {
+        this(maxBytes, new MemoryBudget(maxBytes));
+    }
+
+    /**
+     * Creates a URL cache bounded to {@code maxBytes} and accounted against the unified S17 {@code totalBudget}.
+     *
+     * @param maxBytes maximum per-cache byte budget ({@code >= 1})
+     * @param totalBudget unified S17 memory budget
+     */
+    UrlCache(long maxBytes, MemoryBudget totalBudget) {
         if (maxBytes < 1L) {
             throw new IllegalArgumentException("maxBytes must be positive: " + maxBytes);
         }
 
         this.maxBytes = maxBytes;
+        this.totalBudget = Objects.requireNonNull(totalBudget, "totalBudget");
     }
 
     @Nullable Entry lookup(Key key) {
@@ -154,13 +170,25 @@ final class UrlCache {
 
         lock.lock();
         try {
-            Entry previous = entries.put(key, entry);
+            Entry previous = entries.remove(key);
             if (previous != null) {
-                currentBytes -= previous.sizeBytes();
+                long prevBytes = previous.sizeBytes();
+                currentBytes -= prevBytes;
+                totalBudget.release(prevBytes);
             }
 
+            while (currentBytes + entrySize > maxBytes && evictOneLocked()) {
+                // Evict least-recently-used entries until within per-cache cap.
+            }
+
+            while (!totalBudget.tryAcquire(entrySize)) {
+                if (!evictOneLocked()) {
+                    return;
+                }
+            }
+
+            entries.put(key, entry);
             currentBytes += entrySize;
-            evictOverBudgetLocked();
         } finally {
             lock.unlock();
         }
@@ -171,18 +199,26 @@ final class UrlCache {
         lock.lock();
         try {
             entries.clear();
+            long released = currentBytes;
             currentBytes = 0L;
+            totalBudget.release(released);
         } finally {
             lock.unlock();
         }
     }
 
-    private void evictOverBudgetLocked() {
+    @GuardedBy("lock") private boolean evictOneLocked() {
         Iterator<Map.Entry<Key, Entry>> iterator = entries.entrySet().iterator();
-        while (currentBytes > maxBytes && iterator.hasNext()) {
-            Map.Entry<Key, Entry> eldest = iterator.next();
-            currentBytes -= eldest.getValue().sizeBytes();
-            iterator.remove();
+        if (!iterator.hasNext()) {
+            return false;
         }
+
+        Map.Entry<Key, Entry> eldest = iterator.next();
+        long evictedBytes = eldest.getValue().sizeBytes();
+        currentBytes -= evictedBytes;
+        iterator.remove();
+        totalBudget.release(evictedBytes);
+
+        return true;
     }
 }

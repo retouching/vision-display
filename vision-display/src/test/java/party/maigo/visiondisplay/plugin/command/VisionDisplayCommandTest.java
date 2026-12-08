@@ -65,6 +65,7 @@ final class VisionDisplayCommandTest {
         "create, visiondisplay.command.create",
         "remove, visiondisplay.command.remove",
         "list, visiondisplay.command.list",
+        "info, visiondisplay.command.info",
         "source, visiondisplay.command.source",
         "player, visiondisplay.command.player",
         "play, visiondisplay.command.play",
@@ -128,6 +129,63 @@ final class VisionDisplayCommandTest {
 
         harness.command.execute(actor, new String[] {"remove", "hall"});
         assertThat(harness.service.screen("hall")).isEmpty();
+    }
+
+    @Test
+    void showsScreenInfoWithRedactedUrlStatsAndPlayback(@TempDir Path tempDir) {
+        var harness = new CommandHarness(tempDir);
+        List<String> sent = new ArrayList<>();
+        var placement = new TargetPlacement(UUID.randomUUID(), "world", 10, 70, -5, ScreenFacing.NORTH);
+        var actor = CommandActor.player(
+                UUID.randomUUID(),
+                Set.of("visiondisplay.admin")::contains,
+                () -> Optional.of(placement),
+                new Reply(sent::add));
+
+        harness.command.execute(actor, new String[] {"create", "lobby", "4x3"});
+        FakeScreen screen = (FakeScreen) harness.service.screen("lobby").orElseThrow();
+        screen.setSource(ContentSource.url(
+                party.maigo.visiondisplay.api.source.UrlTemplate.parse(
+                        "https://cdn.example.com/live.png?token=TOP_SECRET_123"),
+                Duration.ofSeconds(30),
+                party.maigo.visiondisplay.api.source.RenderOptions.defaults()));
+        screen.setStats(ScreenStats.builder()
+                .activeViewers(3)
+                .pausedViewers(1)
+                .contentGroups(2)
+                .framesSent(120L)
+                .bytesSent(262_144L)
+                .framesDropped(4L)
+                .framesPerSecond(19.5)
+                .build());
+        screen.playback().play();
+        screen.playback().seek(Duration.ofSeconds(12));
+        screen.playback().setLooping(true);
+        sent.clear();
+
+        harness.command.execute(actor, new String[] {"info", "lobby"});
+
+        String output = String.join("\n", sent);
+        assertThat(output).contains("lobby");
+        assertThat(output).contains("4x3");
+        assertThat(output).contains("NORTH");
+        assertThat(output).contains("https://cdn.example.com/live.png");
+        assertThat(output).doesNotContain("TOP_SECRET_123");
+        assertThat(output).contains("3");
+        assertThat(output).contains("1");
+        assertThat(output).contains("2");
+        assertThat(output).contains("120");
+        assertThat(output).contains("4");
+        assertThat(output).contains("19.5");
+        assertThat(output).contains("PLAYING");
+
+        sent.clear();
+        harness.command.execute(actor, new String[] {"info", "missing"});
+        assertThat(sent).anyMatch(line -> line.contains("missing") && line.contains("not found"));
+
+        assertThat(harness.command.tabComplete(
+                        Set.of("visiondisplay.command.info")::contains, new String[] {"info", "lo"}))
+                .containsExactly("lobby");
     }
 
     @Test
@@ -308,7 +366,8 @@ final class VisionDisplayCommandTest {
             "refresh=10s"
         });
         assertThat(screen.source(aliceId)).isPresent();
-        assertThat(sent).anyMatch(line -> line.contains("https://cdn.example.com/skin/Alice.png"));
+        assertThat(screen.source(aliceId).orElseThrow().toString()).contains("https://cdn.example.com/skin/{name}.png");
+        assertThat(sent).anyMatch(line -> line.contains("https://cdn.example.com/skin/{name}.png"));
         assertThat(sent).noneMatch(line -> line.contains("secret2"));
 
         sent.clear();
@@ -319,6 +378,43 @@ final class VisionDisplayCommandTest {
         var noPermActor = CommandActor.console(perm -> false, new Reply(denied::add));
         harness.command.execute(noPermActor, new String[] {"refresh", "hall"});
         assertThat(denied).anyMatch(line -> line.contains("visiondisplay.command.refresh"));
+    }
+
+    @Test
+    void distinguishesNonDuplicateIllegalArgumentFromDuplicateScreenIdOnCreate(@TempDir Path tempDir) {
+        System.Logger logger = noopLogger();
+        var service = new FakeScreenService();
+        var storage = new ScreenStorage(tempDir, PluginSettings::defaults, Runnable::run, logger);
+        Messages messages = MessagesLoader.defaults();
+        var command = new VisionDisplayCommand(
+                spec -> {
+                    throw new IllegalArgumentException("screen size 4x4 exceeds limit 2x2");
+                },
+                service,
+                storage,
+                tempDir.resolve("media"),
+                new MediaFileIndex(),
+                PluginSettings::defaults,
+                () -> messages,
+                sender -> new Reply(ignored -> {}),
+                Runnable::run,
+                reply -> {},
+                name -> Optional.empty(),
+                List::of,
+                logger);
+
+        List<String> sent = new ArrayList<>();
+        var placement = new TargetPlacement(UUID.randomUUID(), "world", 0, 64, 0, ScreenFacing.SOUTH);
+        var actor = CommandActor.player(
+                UUID.randomUUID(),
+                Set.of("visiondisplay.admin")::contains,
+                () -> Optional.of(placement),
+                new Reply(sent::add));
+
+        command.execute(actor, new String[] {"create", "big", "4x4"});
+
+        assertThat(sent).anyMatch(line -> line.contains("screen size 4x4 exceeds limit 2x2"));
+        assertThat(sent).noneMatch(line -> line.contains("already exists"));
     }
 
     private static final class CommandHarness {
@@ -453,6 +549,7 @@ final class VisionDisplayCommandTest {
         private final Map<UUID, ContentSource> playerSources = new LinkedHashMap<>();
         private final FakePlayback playback = new FakePlayback();
         private @Nullable ContentSource source;
+        private ScreenStats stats = ScreenStats.builder().build();
 
         private FakeScreen(String id, ScreenGeometry geometry, Runnable onRemove) {
             this.id = id;
@@ -513,7 +610,11 @@ final class VisionDisplayCommandTest {
 
         @Override
         public ScreenStats stats() {
-            return ScreenStats.builder().build();
+            return stats;
+        }
+
+        private void setStats(ScreenStats stats) {
+            this.stats = stats;
         }
 
         @Override

@@ -43,6 +43,7 @@ import party.maigo.visiondisplay.api.source.DitherMode;
 import party.maigo.visiondisplay.api.source.FitMode;
 import party.maigo.visiondisplay.api.source.RenderOptions;
 import party.maigo.visiondisplay.core.canvas.Canvas;
+import party.maigo.visiondisplay.core.engine.MemoryBudget;
 import party.maigo.visiondisplay.core.palette.CoreMapPalette;
 import party.maigo.visiondisplay.media.MediaSettings;
 
@@ -57,7 +58,7 @@ final class GifDecoderTest {
     void decodesAnimatedGifAsTileDeltasAndReplaysWithTimingAndLooping() throws IOException {
         byte[] gif =
                 createAnimatedGif(128, 128, new Color[] {Color.RED, Color.BLUE, Color.GREEN}, new int[] {10, 20, 10});
-        var budget = new AnimationMemoryBudget(MediaSettings.DEFAULT_MAX_CACHE_BYTES);
+        var budget = new MemoryBudget(MediaSettings.DEFAULT_MAX_CACHE_BYTES);
         var decoder = new GifDecoder(
                 MediaSettings.DEFAULT_MAX_IMAGE_PIXELS,
                 MediaSettings.DEFAULT_MAX_GIF_FRAMES,
@@ -115,7 +116,7 @@ final class GifDecoderTest {
         g.dispose();
 
         byte[] gif = encodeGifFrames(new BufferedImage[] {frame0, frame1}, new int[] {10, 10});
-        var budget = new AnimationMemoryBudget(MediaSettings.DEFAULT_MAX_CACHE_BYTES);
+        var budget = new MemoryBudget(MediaSettings.DEFAULT_MAX_CACHE_BYTES);
         var decoder = new GifDecoder(
                 MediaSettings.DEFAULT_MAX_IMAGE_PIXELS,
                 MediaSettings.DEFAULT_MAX_GIF_FRAMES,
@@ -134,7 +135,7 @@ final class GifDecoderTest {
     void refusesGifExceedingMaxGifFrames() throws IOException {
         byte[] gif = createAnimatedGif(
                 32, 32, new Color[] {Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW}, new int[] {10, 10, 10, 10});
-        var budget = new AnimationMemoryBudget(MediaSettings.DEFAULT_MAX_CACHE_BYTES);
+        var budget = new MemoryBudget(MediaSettings.DEFAULT_MAX_CACHE_BYTES);
         var decoder = new GifDecoder(
                 MediaSettings.DEFAULT_MAX_IMAGE_PIXELS, 3, MediaSettings.DEFAULT_MAX_ANIMATION_MEMORY_BYTES, budget);
 
@@ -147,7 +148,7 @@ final class GifDecoderTest {
     void refusesAGifWhoseDecodedSizeExceedsTheAnimationBudget() throws IOException {
         byte[] gif =
                 createAnimatedGif(128, 128, new Color[] {Color.RED, Color.BLUE, Color.GREEN}, new int[] {10, 10, 10});
-        var budget = new AnimationMemoryBudget(MediaSettings.DEFAULT_MAX_CACHE_BYTES);
+        var budget = new MemoryBudget(MediaSettings.DEFAULT_MAX_CACHE_BYTES);
         // Budget of 20,000 bytes fits frame 0 (16,384 B) but refuses frame 1 (another 16,384 B).
         var decoder = new GifDecoder(MediaSettings.DEFAULT_MAX_IMAGE_PIXELS, 600, 20_000L, budget);
 
@@ -159,7 +160,7 @@ final class GifDecoderTest {
     @Test
     void refusesGifWhenSharedTotalMemoryBudgetIsExhausted() throws IOException {
         byte[] gif = createAnimatedGif(128, 128, new Color[] {Color.RED, Color.BLUE}, new int[] {10, 10});
-        var sharedBudget = new AnimationMemoryBudget(20_000L);
+        var sharedBudget = new MemoryBudget(20_000L);
         var decoder = new GifDecoder(
                 MediaSettings.DEFAULT_MAX_IMAGE_PIXELS,
                 600,
@@ -174,7 +175,7 @@ final class GifDecoderTest {
     @Test
     void acquiresAndReleasesDecodePermitsAndTimesOutWhenBusy() throws IOException {
         byte[] gif = createAnimatedGif(64, 64, new Color[] {Color.RED, Color.BLUE}, new int[] {10, 10});
-        var sharedBudget = new AnimationMemoryBudget(MediaSettings.DEFAULT_MAX_CACHE_BYTES);
+        var sharedBudget = new MemoryBudget(MediaSettings.DEFAULT_MAX_CACHE_BYTES);
         var permits = new Semaphore(64 * 64);
         var decoder = new GifDecoder(
                 MediaSettings.DEFAULT_MAX_IMAGE_PIXELS,

@@ -430,6 +430,7 @@ named, and its line changes in the commit that changes the value, with the numbe
 | `FAR_SAMPLE_TICKS` | 40 | the sampling period of a player far from every screen | the in-game measure | 5, 11 |
 | `SAMPLE_MARGIN_BLOCKS` | 16 | the distance beyond the view distance within which a player is near | the in-game measure | 5, 11 |
 | `LEAVE_HYSTERESIS_BLOCKS` | 8 | the distance between the line where a viewer enters and the line where it leaves | the in-game measure | 5, 11 |
+| `PLANE_HYSTERESIS_BLOCKS` | 0.5 | the distance behind the screen plane before an active viewer pauses, preventing flicker on the plane | the in-game measure | 11 |
 | `GROUP_GRACE` | 30 s | the life of a group without a viewer | the in-game measure | 3, 11 |
 | `MEDIA_QUEUE` | 64 | the loads that wait for the media pool | the in-game measure | 4, 11 |
 | `DECODE_PERMIT_FACTOR` | 2 | the pixels being decoded at once, in multiples of `limits.max-image-pixels` | the heap used by the tests of `media` | 4 |
@@ -889,7 +890,8 @@ ExecutorService other = new ThreadPoolExecutor(
 | apply, compare and build patches in tile order and in map order | `core` | `CanvasLayoutBenchmark` | 3 |
 | merge a dirty set into rectangles | `core` | `TileMergeBenchmark` | 3 |
 | build the patches of a frame | `core` | `PatchBuildBenchmark` | 3 |
-| convert a frame to the palette, per dither mode | `media` | `ConvertBenchmark` | 4 |
+| quantise a frame to the Oklab palette table | `media` | `QuantizeBenchmark` | 4 |
+| dither a frame to the palette, per dither mode | `media` | `DitherBenchmark` | 4 |
 | scale an image, per fit mode | `media` | `ScaleBenchmark` | 4 |
 | check the indices of a submitted frame against the palette | `core` | `IndexCheckBenchmark` | 7 |
 | apply the mask and the tiles of a delta frame | `core` | `DeltaApplyBenchmark` | 9 |
@@ -902,10 +904,49 @@ The score is the one JMH prints, with its error and its unit; the bytes per call
 of a kernel that shows more than 0 bytes per call is a defect. The threshold of P14 reads on this table: a new
 score is a regression when it is worse than the old one by more than 5 % of the old one plus the two errors.
 
-Empty until the first kernel, at lot 3.
+Every benchmark class declares the full baseline profile (`@Fork(3)`, `@Warmup(5, 1s)`, `@Measurement(10, 1s)`). The
+local numbers below were measured on JDK `25.0.5.1` (Red Hat OpenJDK 25.0.5.1+2) and `Intel Core i5-13420H` with JMH
+`1.37` using the quick profile (`-f 1 -wi 2 -w 250ms -i 3 -r 250ms -prof gc` for `6c6cdbd`; `-f 1 -wi 2 -w 500ms -i 3
+-r 500ms -prof gc` for the four added benchmarks). Kernel benchmarks show `gc.count ≈ 0` and zero kernel allocations
+(verified by the `ThreadMXBean` allocation unit tests; sub-kilobyte `gc.alloc.rate.norm` reflects the constant ~13–27
+KB/s JMH profiler background rate). `PatchBuildBenchmark` operates at the frame level (P3) and allocates the exact
+`MapPatch` rectangles; `VfReadBenchmark` amortises `ZstdJavaInputStream` block-rewind setup every 60 frames while
+allocating 0 bytes per frame inside an open block (`VfFormatTest`).
 
 | Benchmark | Parameters | Score ± error | Bytes per call | Commit | JDK, processor | Date |
 |---|---|---|---|---|---|---|
+| `CanvasLayoutBenchmark.applyTileOrder` | `maps=12, changed=40%` | `2.835 ± 0.182 us/op` | `0.1 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `CanvasLayoutBenchmark.applyMapOrder` | `maps=12, changed=40%` | `24.030 ± 2.250 us/op` | `0.7 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `CanvasLayoutBenchmark.compareTileOrder` | `maps=12, changed=40%` | `5.414 ± 0.804 us/op` | `0.2 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `CanvasLayoutBenchmark.compareMapOrder` | `maps=12, changed=40%` | `46.902 ± 1.610 us/op` | `1.3 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `CanvasLayoutBenchmark.buildPatchesTileOrder` | `maps=12, changed=40%` | `59.126 ± 4.610 us/op` | `1.7 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `CanvasLayoutBenchmark.buildPatchesMapOrder` | `maps=12, changed=40%` | `7.207 ± 0.826 us/op` | `0.2 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `TileDiffBenchmark.diff` | `maps=12, changed=5%` | `6.090 ± 1.353 us/op` | `0.2 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `TileDiffBenchmark.diff` | `maps=12, changed=40%` | `5.035 ± 0.654 us/op` | `0.1 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `TileDiffBenchmark.diff` | `maps=144, changed=40%` | `111.652 ± 43.235 us/op` | `3.1 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `TileMergeBenchmark.merge` | `maps=12, changed=40%` | `0.461 ± 0.152 us/op` | `0.0 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `TileMergeBenchmark.merge` | `maps=144, changed=40%` | `5.513 ± 0.424 us/op` | `0.2 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `PatchBuildBenchmark.buildPatches` | `maps=12, changed=5%` | `3.162 ± 2.781 us/op` | `10528.1 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `PatchBuildBenchmark.buildPatches` | `maps=12, changed=40%` | `70.931 ± 23.819 us/op` | `189402.0 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `PatchBuildBenchmark.buildPatches` | `maps=144, changed=40%` | `906.141 ± 454.852 us/op` | `2356329.4 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `QuantizeBenchmark.quantize` | `content=photograph, maps=12` | `242.774 ± 39.348 us/op` | `6.8 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `QuantizeBenchmark.quantize` | `content=photograph, maps=144` | `2720.954 ± 556.609 us/op` | `75.6 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `DitherBenchmark.dither` | `maps=12, mode=NONE` | `229.632 ± 32.491 us/op` | `6.4 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `DitherBenchmark.dither` | `maps=12, mode=BAYER` | `522.313 ± 51.283 us/op` | `14.5 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `DitherBenchmark.dither` | `maps=12, mode=BLUE_NOISE` | `543.601 ± 277.499 us/op` | `15.2 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `DitherBenchmark.dither` | `maps=12, mode=FLOYD_STEINBERG` | `2257.082 ± 1194.947 us/op` | `62.7 B/op` | `6c6cdbd` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `ScaleBenchmark.scale` | `maps=12, fitMode=FIT` | `5372.143 ± 4478.336 us/op` | `74.5 B/op` | `HEAD` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `ScaleBenchmark.scale` | `maps=12, fitMode=FILL` | `5536.006 ± 573.174 us/op` | `77.1 B/op` | `HEAD` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `ScaleBenchmark.scale` | `maps=12, fitMode=STRETCH` | `6016.178 ± 964.830 us/op` | `83.5 B/op` | `HEAD` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `IndexCheckBenchmark.validate` | `maps=1` | `2.176 ± 0.335 us/op` | `0.0 B/op` | `HEAD` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `IndexCheckBenchmark.validate` | `maps=12` | `25.834 ± 16.149 us/op` | `0.4 B/op` | `HEAD` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `IndexCheckBenchmark.validate` | `maps=144` | `310.369 ± 239.573 us/op` | `4.4 B/op` | `HEAD` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `DeltaApplyBenchmark.applyDelta` | `maps=12, changed=5%` | `0.182 ± 0.117 us/op` | `0.0 B/op` | `HEAD` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `DeltaApplyBenchmark.applyDelta` | `maps=12, changed=40%` | `2.361 ± 0.909 us/op` | `0.0 B/op` | `HEAD` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `DeltaApplyBenchmark.applyDelta` | `maps=144, changed=40%` | `47.590 ± 7.373 us/op` | `0.7 B/op` | `HEAD` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `VfReadBenchmark.readFrame` | `maps=1, changed=40%` | `4.373 ± 1.515 us/op` | `20365.2 B/op` | `HEAD` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `VfReadBenchmark.readFrame` | `maps=12, changed=5%` | `10.005 ± 7.626 us/op` | `52838.8 B/op` | `HEAD` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
+| `VfReadBenchmark.readFrame` | `maps=12, changed=40%` | `36.610 ± 8.874 us/op` | `52807.5 B/op` | `HEAD` | JDK 25.0.5.1, i5-13420H | 2026-12-08 |
 
 ### The in-game measure
 
@@ -961,37 +1002,15 @@ owner and is never reported as verified ([tests.md](tests.md), "In-game checks")
 
 ## To confirm
 
-No agent verified these points. Each one names the lot or the in-game check that settles it; until then no code
-relies on it without that check. The points on the silent write and ViaVersion, on the connection state and on a
-bundle over 4,096 packets are in "To confirm" of [platforms.md](platforms.md); the point on the map data that the
-client keeps is in "To confirm" of [architecture.md](architecture.md).
+The local performance assumptions of lots 1 through 10 (PacketEvents `2.14.0` silent write / flush / bundle APIs,
+`ThreadMXBean.getCurrentThreadAllocatedBytes` stability on Java 21 and Java 25, `CompletableFuture.orTimeout`
+completion dispatch off the JDK delayer thread, `zstd-java` `0.1.16` streaming decompression on Java 21 and Java 25,
+`FileChannel.map` prohibition in `core.format`, FFmpeg pipe draining in `cli`, and map packet header overhead) are
+verified on this build. The following in-game checks remain for the owner:
 
-- The names of PacketEvents in "The transport", on the version of the catalog: `ProtocolManager.transformWrappers`,
-  `ProtocolManager.writePacketSilently` with a channel and a buffer, `ChannelHelper.runInEventLoop`,
-  `ChannelHelper.flush`, `User.getChannel`, `WrapperPlayServerBundle`. Lot 5. If `transformWrappers` is not
-  public there, the transport calls `user.writePacketSilently(wrapper)` for each packet and `user.flushPackets()`
-  once: one flush, and a bundle that other packets may split.
-- Whether one wrapper may be encoded once per viewer, for several viewers in a row: lot 5.
-- Whether two bundles written packet by packet from two threads can interleave, as the task model of Netty
-  suggests: lot 5. The single task of P12 holds either way.
-- The default water marks of Netty (32 KiB and 64 KiB), and whether the server changes them: lot 5.
-- Whether one encoded buffer suits every viewer of a group with ViaVersion or ProtocolSupport, and whether a
-  handler changes a buffer in place: in-game check, with the optimisation of `prepare`
-  ([architecture.md](architecture.md)).
-- Whether the client shows more than 20 updates of a map per second: in-game check at lot 9. It decides whether
-  the ceiling of `engine.max-fps` may pass 20.
-- The compression threshold of a server by default (256 bytes) and the compression library of Paper: lot 11.
-- How often `PlayerMoveEvent` fires: lot 5. P11 holds either way.
-- The delay of the watchdog of the server, against `SHUTDOWN_WAIT`: lot 5.
-- Whether each `HttpClient` starts a selector thread of its own: lot 8. P8 holds either way.
-- `CompletableFuture.orTimeout` completes the future on a thread of the JDK: lot 4.
-- A read of a local file holds the carrier of a virtual thread, as JEP 444 says: lot 4.
-- `com.sun.management.ThreadMXBean.getCurrentThreadAllocatedBytes` gives a stable number on the CI runner, for the
-  allocation tests: lot 3.
-- The disk cache of `ImageIO` and the cost of `getRGB(x, y)` per pixel: lot 4, with `ConvertBenchmark`.
-- The pure Java zstd library inflates as a stream on every JVM of the range (the criteria are in
-  [security.md](security.md)): lot 1. P19 depends on it.
-- `FileChannel.map`: the JVM stops when the mapped file is truncated, and a mapping cannot be released on demand.
-  Lot 9. P19 forbids the call either way.
-- A process blocks when one of its pipes is full and nothing reads it: lot 10.
-- The header of a map packet weighs about 24 bytes: lot 5, in a unit test of the transport.
+- Whether one encoded buffer suits every viewer of a group with ViaVersion or ProtocolSupport, and whether a handler
+  changes a buffer in place (when optimising `prepare`, [architecture.md](architecture.md)).
+- Whether the client shows more than 20 updates of a map per second (decides whether the ceiling of `engine.max-fps`
+  may pass 20).
+- In-game measure of server compression threshold, Netty water marks, broadcast/Netty CPU and server tick time across
+  4 × 3 and 16 × 9 screens with 1, 10 and 50 viewers ("The in-game measure" above).

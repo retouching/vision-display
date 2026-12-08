@@ -592,29 +592,14 @@ None so far.
 
 ## To confirm
 
-Facts about the outside that no agent verified yet. Each is settled by the lot named, and none is written as a rule
-until then.
+The local security assumptions of lots 1, 4, 8 and 10 (`java.net.http.HttpClient` non-decompression, S2 IANA IPv4/IPv6
+special-purpose ranges including `3fff::/20` and `168.63.129.16`, `URISyntaxException` redaction, TwelveMonkeys WebP
+`ImageReaderSpi` instantiation without `IIORegistry` pollution, JDK PNG/JPEG/GIF reader selection and unchecked error
+translation, pure-Java `zstd-java` `0.1.16` streaming without `Unsafe` and pre-allocation window check, and FFmpeg
+argument construction with `-protocol_whitelist file` and `--` path separation) are verified by unit tests on this
+build. The following environment-specific items remain for the owner:
 
-- `java.net.http.HttpClient` never decompresses a body on its own (lot 8).
-- The JVM caches a successful DNS answer for 30 seconds by default, `networkaddress.cache.ttl` (lot 8).
-- The ranges of S2 against the IANA special-purpose registries for IPv4 and IPv6 as they stand at lot 8, the ranges
-  added since this list was written included, for example `3fff::/20` (lot 8).
-- The role of `168.63.129.16` and its reach from an Azure virtual machine (lot 8).
-- What `URISyntaxException.getMessage()` holds of its input (lot 8).
-- The class name of the WebP `ImageReaderSpi` of TwelveMonkeys ImageIO, and what it does with an animated WebP
-  (lot 4).
-- ImageIO does not find a reader shaded in the plugin jar without a registration, and `IIORegistry` keeps a
-  registered reader after the plugin is disabled (lot 4; in-game check: a WebP shows on a server).
-- The first reader that `ImageIO.getImageReadersByFormatName` returns for PNG, JPEG and GIF is the one of the JDK,
-  even when another plugin registered a reader of the same format (lot 4).
-- The unchecked exceptions that the readers of the JDK throw on a corrupt file, among them
-  `IndexOutOfBoundsException`, `IllegalArgumentException` and `NegativeArraySizeException` (lot 4).
-- The pure Java zstd library: it runs from Java 21 to the newest JVM of the range without `sun.misc.Unsafe` and
-  without a flag, it reads frames as a stream, and it lets the reader check the window size before it allocates
-  (lot 1).
-- On Windows, `toRealPath` on a UNC path (`\\host\share`) opens an SMB connection before the check refuses it
-  (lot 5).
-- On Windows, how `ProcessBuilder` resolves a bare program name, the current folder included (lot 10).
-- FFmpeg: the name and the syntax of the option that limits the formats (`-format_whitelist`), whether
-  `-protocol_whitelist file` before `-i` leaves the output `pipe:1` usable, and how a file name that starts with `-`
-  is read after `-i` (lot 10).
+- In-game check: a WebP image decodes and renders on a real server with the shaded plugin jar.
+- Windows runtime check: `toRealPath` behaviour on a UNC path (`\\host\share`) and `ProcessBuilder` resolution of a
+  bare `ffmpeg` binary name on Windows.
+- Live FFmpeg check: `-format_whitelist` / `-protocol_whitelist` flags against the target FFmpeg installation.

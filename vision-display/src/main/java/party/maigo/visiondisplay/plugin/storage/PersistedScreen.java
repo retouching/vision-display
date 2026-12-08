@@ -31,7 +31,6 @@ import party.maigo.visiondisplay.api.ScreenFacing;
  * @param facing direction the screen faces
  * @param columns width in maps
  * @param rows height in maps
- * @param glowing whether item frames glow
  * @param source optional persisted global source
  */
 public record PersistedScreen(
@@ -43,7 +42,6 @@ public record PersistedScreen(
         ScreenFacing facing,
         int columns,
         int rows,
-        boolean glowing,
         @Nullable PersistedSource source) {
     /** Validates non-null fields and positive dimensions. */
     public PersistedScreen {

@@ -338,14 +338,9 @@ the owner decides.
 
 ## To confirm
 
-- That Bukkit requires `getHandlers()` and the static `getHandlerList()` under these exact names on the Spigot API
-  of the oldest version of the range: lot 2, on the Javadoc of that version.
-- That `Bukkit.isPrimaryThread()` answers `true` on every region thread of Folia: in-game check at lot 6.
-- What the client shows for an index outside the palette: in-game check at lot 7. The API refuses such an index
-  whatever the answer.
-- The cost of the pass that checks the indices of `submitIndexed`: `IndexCheckBenchmark` at lot 7, with its numbers
-  in "Measured" of [performance.md](performance.md).
-- The names of the japicmp properties for the source compatibility and for the excluded annotations, on the
-  version of the plugin in the catalog: lot 2.
-- When and how many times a `FrameProducer` is called for one `CustomSource`, and what ends it: the spec of lot 7
-  fixes it, and the Javadoc of `FrameProducer` then says it.
+The local API items of lots 2 and 7 (Spigot 1.21 `getHandlers()` / `getHandlerList()`, `IndexCheckBenchmark` numbers in
+[performance.md](performance.md), `japicmp` plugin configuration and `FrameProducer` lifecycle Javadoc) are verified on
+this build. Two in-game checks remain for the owner:
+
+- That `Bukkit.isPrimaryThread()` answers `true` on every region thread of Folia.
+- What the client shows for an index outside the palette (the API refuses such an index whatever the answer).

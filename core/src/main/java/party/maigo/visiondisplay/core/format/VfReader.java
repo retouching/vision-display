@@ -64,7 +64,7 @@ public final class VfReader implements AutoCloseable {
     private int blockDecompressedRemaining;
     private long nextBlockOffset = VfHeader.HEADER_BYTES;
     private boolean expectingKeyFrame = true;
-    private @Nullable ZstdJavaInputStream blockStream;
+    private @Nullable InputStream blockStream;
     private boolean closed;
 
     private VfReader(Path path, FileChannel channel, MapPalette palette, VfHeader header) {
@@ -185,7 +185,7 @@ public final class VfReader implements AutoCloseable {
             openNextBlock();
         }
 
-        ZstdJavaInputStream stream = Objects.requireNonNull(blockStream, "blockStream");
+        InputStream stream = Objects.requireNonNull(blockStream, "blockStream");
         boolean keyFrame = expectingKeyFrame;
 
         readDecompressedExact(stream, maskBytesScratch, 0, maskBytesScratch.length);
@@ -401,7 +401,7 @@ public final class VfReader implements AutoCloseable {
         }
     }
 
-    private void readDecompressedExact(ZstdJavaInputStream stream, byte[] dest, int offset, int length) {
+    private void readDecompressedExact(InputStream stream, byte[] dest, int offset, int length) {
         if (length > blockDecompressedRemaining) {
             throw new InvalidVfException("vf block " + currentBlockIndex + " exceeds declared decompressed size");
         }
@@ -425,7 +425,7 @@ public final class VfReader implements AutoCloseable {
         blockDecompressedRemaining -= length;
     }
 
-    private void finishCurrentBlock(ZstdJavaInputStream stream) {
+    private void finishCurrentBlock(InputStream stream) {
         if (blockDecompressedRemaining != 0) {
             throw new InvalidVfException(
                     "vf block " + currentBlockIndex + " has " + blockDecompressedRemaining + " unread bytes");
@@ -457,7 +457,7 @@ public final class VfReader implements AutoCloseable {
     }
 
     private void closeBlockStream() {
-        ZstdJavaInputStream stream = blockStream;
+        InputStream stream = blockStream;
         blockStream = null;
         if (stream != null) {
             try {
@@ -494,12 +494,12 @@ public final class VfReader implements AutoCloseable {
         int columns = Byte.toUnsignedInt(buf.get());
         int rows = Byte.toUnsignedInt(buf.get());
         int tileSize = Byte.toUnsignedInt(buf.get());
-        buf.get(); // reserved_0
+        buf.get();
         int fpsNum = checkedPositiveInt(buf.getInt(), "fpsNumerator");
         int fpsDen = checkedPositiveInt(buf.getInt(), "fpsDenominator");
         int frameCount = checkedPositiveInt(buf.getInt(), "frameCount");
         int blockCount = checkedPositiveInt(buf.getInt(), "blockCount");
-        buf.getInt(); // reserved_1
+        buf.getInt();
         long indexOffset = buf.getLong();
 
         if (indexOffset < VfHeader.HEADER_BYTES || indexOffset > fileSize) {

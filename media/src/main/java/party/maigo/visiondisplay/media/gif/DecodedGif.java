@@ -19,6 +19,7 @@ package party.maigo.visiondisplay.media.gif;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import party.maigo.visiondisplay.core.canvas.Canvas;
+import party.maigo.visiondisplay.core.engine.MemoryBudget;
 import party.maigo.visiondisplay.core.format.VfFrame;
 import party.maigo.visiondisplay.core.provider.IndexedFrame;
 
@@ -37,7 +38,7 @@ public final class DecodedGif {
     private final long[] frameEndNanos;
     private final long durationNanos;
     private final long storedBytes;
-    private final AnimationMemoryBudget budget;
+    private final MemoryBudget budget;
     private final AtomicInteger refCount = new AtomicInteger(1);
 
     DecodedGif(
@@ -48,7 +49,7 @@ public final class DecodedGif {
             long[] frameEndNanos,
             long durationNanos,
             long storedBytes,
-            AnimationMemoryBudget budget) {
+            MemoryBudget budget) {
         this.columns = columns;
         this.rows = rows;
         this.mapCount = columns * rows;
@@ -125,7 +126,7 @@ public final class DecodedGif {
         }
     }
 
-    /** Releases one reference and returns reserved bytes to {@link AnimationMemoryBudget} when the last reference closes. */
+    /** Releases one reference and returns reserved bytes to {@link MemoryBudget} when the last reference closes. */
     public void release() {
         while (true) {
             int current = refCount.get();

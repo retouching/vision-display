@@ -36,6 +36,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
@@ -57,6 +59,7 @@ import party.maigo.visiondisplay.api.source.DitherMode;
 import party.maigo.visiondisplay.api.source.FitMode;
 import party.maigo.visiondisplay.api.source.RenderOptions;
 import party.maigo.visiondisplay.api.source.UrlTemplate;
+import party.maigo.visiondisplay.core.schedule.Ticker;
 import party.maigo.visiondisplay.plugin.message.LogSanitizer;
 import party.maigo.visiondisplay.plugin.settings.PluginSettings;
 
@@ -80,6 +83,7 @@ public final class ScreenStorage {
     private final System.Logger logger;
     private final BiConsumer<Path, String> atomicWriter;
     private final ReentrantLock lock = new ReentrantLock();
+    private final Condition writeIdle = lock.newCondition();
 
     @GuardedBy("lock") private final Map<String, PersistedScreen> screens = new LinkedHashMap<>();
 
@@ -307,7 +311,6 @@ public final class ScreenStorage {
                                 existing.facing(),
                                 existing.columns(),
                                 existing.rows(),
-                                existing.glowing(),
                                 source));
                 updated = true;
             }
@@ -431,6 +434,33 @@ public final class ScreenStorage {
         }
     }
 
+    /**
+     * Waits until any in-flight or coalesced {@code screens.yml} write completes, bounded by {@code deadlineNanos}
+     * (P8).
+     *
+     * @param deadlineNanos monotonic deadline in nanoseconds from {@code ticker}
+     * @param ticker monotonic time source
+     */
+    public void drainWrites(long deadlineNanos, Ticker ticker) {
+        Objects.requireNonNull(ticker, "ticker");
+
+        lock.lock();
+        try {
+            while (writeInProgress) {
+                long remainingNanos = deadlineNanos - ticker.nanos();
+                if (remainingNanos <= 0L) {
+                    logger.log(System.Logger.Level.WARNING, "screens.yml write was still running when stopped");
+                    return;
+                }
+                writeIdle.awaitNanos(remainingNanos);
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } finally {
+            lock.unlock();
+        }
+    }
+
     private void scheduleSave() {
         String snapshot;
 
@@ -451,7 +481,19 @@ public final class ScreenStorage {
             lock.unlock();
         }
 
-        ioExecutor.execute(() -> drainWrites(snapshot));
+        try {
+            ioExecutor.execute(() -> drainWrites(snapshot));
+        } catch (RejectedExecutionException rejected) {
+            lock.lock();
+            try {
+                writeInProgress = false;
+                pendingYaml = null;
+                writeIdle.signalAll();
+            } finally {
+                lock.unlock();
+            }
+            logger.log(System.Logger.Level.WARNING, "Failed to schedule screens.yml save: executor stopped", rejected);
+        }
     }
 
     private void drainWrites(String firstSnapshot) {
@@ -468,6 +510,7 @@ public final class ScreenStorage {
             try {
                 if (pendingYaml == null) {
                     writeInProgress = false;
+                    writeIdle.signalAll();
                     return;
                 }
 
@@ -489,7 +532,6 @@ public final class ScreenStorage {
             section.set("origin", List.of(screen.originX(), screen.originY(), screen.originZ()));
             section.set("facing", screen.facing().name().toLowerCase(Locale.ROOT));
             section.set("size", screen.columns() + "x" + screen.rows());
-            section.set("glowing", screen.glowing());
 
             PersistedSource source = screen.source();
             if (source != null) {
@@ -583,7 +625,6 @@ public final class ScreenStorage {
             return null;
         }
 
-        boolean glowing = entry.getBoolean("glowing", true);
         PersistedSource source = null;
 
         if (entry.contains("source")) {
@@ -599,7 +640,7 @@ public final class ScreenStorage {
             }
         }
 
-        return new PersistedScreen(id, world, x, y, z, facing, size[0], size[1], glowing, source);
+        return new PersistedScreen(id, world, x, y, z, facing, size[0], size[1], source);
     }
 
     private @Nullable PersistedSource parseSource(String safeId, ConfigurationSection sourceSec) {

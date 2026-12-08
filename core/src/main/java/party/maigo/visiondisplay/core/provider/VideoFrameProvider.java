@@ -16,6 +16,7 @@
 
 package party.maigo.visiondisplay.core.provider;
 
+import com.google.errorprone.annotations.concurrent.GuardedBy;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Objects;
@@ -58,18 +59,31 @@ public final class VideoFrameProvider implements PulledFrameProvider {
     private final long durationNanos;
 
     private final ReentrantLock lock = new ReentrantLock();
-    private final Slot[] slots;
-    private int readHead;
-    private int writeHead;
-    private int bufferedCount;
-    private boolean viewersActive = true;
-    private boolean looping;
-    private boolean ended;
-    private boolean closed;
-    private boolean taskScheduled;
-    private int pendingSeekFrame = -1;
-    private int lastAppliedFrame = -1;
-    private @Nullable RuntimeException asyncFailure;
+
+    @GuardedBy("lock") private final Slot[] slots;
+
+    @GuardedBy("lock") private int readHead;
+
+    @GuardedBy("lock") private int writeHead;
+
+    @GuardedBy("lock") private int bufferedCount;
+
+    @GuardedBy("lock") private boolean viewersActive = true;
+
+    @GuardedBy("lock") private boolean looping;
+
+    @GuardedBy("lock") private boolean ended;
+
+    @GuardedBy("lock") private boolean closed;
+
+    @GuardedBy("lock") private boolean taskScheduled;
+
+    @GuardedBy("lock") private int pendingSeekFrame = -1;
+
+    @GuardedBy("lock") private int lastAppliedFrame = -1;
+
+    @GuardedBy("lock") private @Nullable RuntimeException asyncFailure;
+
     private final byte[] seekCanvasScratch;
 
     private VideoFrameProvider(VfReader reader, Executor videoExecutor, System.Logger logger) {
@@ -174,9 +188,7 @@ public final class VideoFrameProvider implements PulledFrameProvider {
                 return true;
             }
 
-            // Detect wrap-around or jump behind buffered frames.
             if (bufferedCount > 0 && slots[readHead].frameIndex != targetFrame && lastAppliedFrame > targetFrame) {
-                // Consume until wrap or seek if the target isn't in the buffer.
                 boolean foundInQueue = false;
                 for (int i = 0; i < bufferedCount; i++) {
                     if (slots[(readHead + i) % READ_AHEAD_FRAMES].frameIndex == targetFrame) {
@@ -197,7 +209,6 @@ public final class VideoFrameProvider implements PulledFrameProvider {
                 Slot head = slots[readHead];
                 int slotFrame = head.frameIndex;
 
-                // Stop once we have passed targetFrame (unless wrapping around in looping mode).
                 if (appliedAny && lastAppliedFrame == targetFrame) {
                     break;
                 }
@@ -521,7 +532,7 @@ public final class VideoFrameProvider implements PulledFrameProvider {
         }
     }
 
-    private void clearBufferLocked() {
+    @GuardedBy("lock") private void clearBufferLocked() {
         readHead = 0;
         writeHead = 0;
         bufferedCount = 0;

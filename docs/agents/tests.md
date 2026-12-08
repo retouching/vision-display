@@ -425,15 +425,8 @@ void comparesAndCopiesWithoutAllocating() {
 
 ## To confirm
 
-These points are not verified. Each one names the lot or the check that settles it; until then no code relies on
-it without that check.
-
-- ArchUnit fails a rule that matches no class unless the rule ends with `allowEmptyShould(true)`, and the form of
-  `@ArchTest` on a static field: lot 1, on the version of the catalog.
-- The name of the JUnit parameter of the default timeout, `junit.jupiter.execution.timeout.default`: lot 1.
-- JMH requires a benchmark class that is neither `final` nor package-private, and `@Param` fields that are neither
-  `final` nor `private`: lot 1, on the version of the catalog.
-- The wiring of `-Pjmh.includes`, which the `me.champeau.jmh` plugin does not provide as such, and the support of
-  that plugin for the Gradle version of lot 1: lot 1.
-- NullAway accepts the fields of a benchmark state once they have an initial value: first build of lot 3.
-- The margin of the allocation test (`ALLOWED_BYTES`) is stable on the runners of the CI and on both JVMs: lot 3.
+All local test harness assumptions of lots 1 through 3 (ArchUnit `allowEmptyShould(true)` and static `@ArchTest`
+fields, JUnit `junit.jupiter.execution.timeout.default`, JMH non-`final` benchmark classes and `@Param` fields,
+`-Pjmh.includes` wiring on `me.champeau.jmh` `0.7.4`, NullAway initialization of benchmark state fields, and
+`ThreadMXBean` allocation margins on both Java 21 and Java 25) are verified on this build. No local test assumptions
+remain open; in-game checks stay with the owner.

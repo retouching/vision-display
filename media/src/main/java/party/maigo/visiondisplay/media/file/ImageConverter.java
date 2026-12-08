@@ -114,7 +114,14 @@ public final class ImageConverter {
         return tileOrder;
     }
 
-    private OklabPaletteTable paletteTable(MapPalette palette) {
+    /**
+     * Returns the cached {@link OklabPaletteTable} for {@code palette}, building it once per palette hash (P9).
+     *
+     * @param palette the target map palette
+     * @return the cached palette lookup table
+     */
+    public OklabPaletteTable paletteTable(MapPalette palette) {
+        Objects.requireNonNull(palette, "palette");
         long hash = palette.hash();
         OklabPaletteTable existing = paletteTables.get(hash);
 

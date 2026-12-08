@@ -106,4 +106,56 @@ final class StartedPluginTest {
         assertThat(messagesRef.get()).isSameAs(originalMessages);
         assertThat(replies).anyMatch(line -> line.contains("engine.max-fps"));
     }
+
+    @Test
+    void lifoShutdownOrderStopsCommandsAndStorageBeforeEngineBeforeResolversBeforeIoAndEvents() {
+        var ticker = new ManualTicker();
+        var logger = new PluginSystemLogger(Logger.getAnonymousLogger());
+        List<String> order = new ArrayList<>();
+        var engineStopped = new java.util.concurrent.atomic.AtomicBoolean();
+        var ioStopped = new java.util.concurrent.atomic.AtomicBoolean();
+
+        LongConsumer stopEngine = deadline -> {
+            if (engineStopped.compareAndSet(false, true)) {
+                order.add("engine");
+            }
+        };
+        LongConsumer stopIoAndEvents = deadline -> {
+            if (ioStopped.compareAndSet(false, true)) {
+                order.add("io-and-events");
+            }
+        };
+        LongConsumer stopFullEngine = deadline -> {
+            stopEngine.accept(deadline);
+            stopIoAndEvents.accept(deadline);
+        };
+
+        Deque<LongConsumer> stops = new ArrayDeque<>();
+        stops.addFirst(stopFullEngine);
+        stops.addFirst(deadline -> order.add("image-resolver"));
+        stops.addFirst(deadline -> order.add("url-resolver"));
+        stops.addFirst(deadline -> order.add("custom-resolver"));
+        stops.addFirst(deadline -> order.add("video-resolver"));
+        stops.addFirst(stopEngine);
+        stops.addFirst(deadline -> order.add("service"));
+        stops.addFirst(deadline -> order.add("storage-drain"));
+        stops.addFirst(deadline -> order.add("world-listener"));
+        stops.addFirst(deadline -> order.add("command"));
+
+        var started = new StartedPlugin(List.copyOf(stops), ticker, logger);
+        started.stop();
+
+        assertThat(order)
+                .containsExactly(
+                        "command",
+                        "world-listener",
+                        "storage-drain",
+                        "service",
+                        "engine",
+                        "video-resolver",
+                        "custom-resolver",
+                        "url-resolver",
+                        "image-resolver",
+                        "io-and-events");
+    }
 }

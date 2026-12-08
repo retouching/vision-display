@@ -104,7 +104,7 @@ final class BukkitPlaybackTest {
             // Add a viewer so the group actively plays.
             UUID viewer = UUID.randomUUID();
             screen.setSource(ContentSource.video(vfFile));
-            engine.onPlayerSample(new PlayerSnapshot(viewer, worldId, 0.5, 64.5, -4.0));
+            engine.onPlayerSample(new PlayerSnapshot(viewer, "Alice", worldId, 0.5, 64.5, -4.0));
 
             awaitCondition(() -> playback.state() == PlaybackState.PLAYING);
             assertThat(playback.duration()).isEqualTo(Duration.ofMillis(150));

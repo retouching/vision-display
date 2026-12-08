@@ -29,6 +29,7 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.metadata.IIOMetadata;
@@ -45,6 +46,7 @@ import party.maigo.visiondisplay.api.palette.MapPalette;
 import party.maigo.visiondisplay.api.source.DitherMode;
 import party.maigo.visiondisplay.api.source.RenderOptions;
 import party.maigo.visiondisplay.core.canvas.Canvas;
+import party.maigo.visiondisplay.core.engine.MemoryBudget;
 import party.maigo.visiondisplay.media.dither.Ditherer;
 import party.maigo.visiondisplay.media.quantize.OklabPaletteTable;
 import party.maigo.visiondisplay.media.scale.ImageScaler;
@@ -54,7 +56,7 @@ import party.maigo.visiondisplay.media.scale.ImageScaler;
  * pixel-dimension limits, and storing frames as 16x16 tile deltas bounded by per-animation and shared memory budgets
  * (P10, P17, S5, S6, S17).
  *
- * <p>Thread-safe: holds immutable limits, a shared {@link AnimationMemoryBudget} and a per-palette table cache.
+ * <p>Thread-safe: holds immutable limits, a shared {@link MemoryBudget} and a palette table provider.
  */
 public final class GifDecoder {
     private static final long DEFAULT_FRAME_DELAY_NANOS = 100_000_000L;
@@ -66,10 +68,10 @@ public final class GifDecoder {
     private final int maxImagePixels;
     private final int maxGifFrames;
     private final long maxAnimationMemoryBytes;
-    private final AnimationMemoryBudget sharedBudget;
+    private final MemoryBudget sharedBudget;
     private final @Nullable Semaphore decodePermits;
     private final Duration permitTimeout;
-    private final Map<Long, OklabPaletteTable> paletteTables = new ConcurrentHashMap<>();
+    private final Function<MapPalette, OklabPaletteTable> paletteTableProvider;
 
     /**
      * Creates a GIF decoder enforcing {@code maxImagePixels}, {@code maxGifFrames}, {@code maxAnimationMemoryBytes} and
@@ -78,11 +80,17 @@ public final class GifDecoder {
      * @param maxImagePixels maximum {@code width * height} allowed per frame (S6)
      * @param maxGifFrames maximum number of frames allowed before refusing with {@link SourceRefusedException} (S6)
      * @param maxAnimationMemoryBytes maximum delta bytes allowed for one animation (S17)
-     * @param sharedBudget shared byte budget across all decoded animations (S17)
+     * @param sharedBudget shared byte budget across all decoded animations and caches (S17)
      */
-    public GifDecoder(
-            int maxImagePixels, int maxGifFrames, long maxAnimationMemoryBytes, AnimationMemoryBudget sharedBudget) {
-        this(maxImagePixels, maxGifFrames, maxAnimationMemoryBytes, sharedBudget, null, DEFAULT_PERMIT_TIMEOUT);
+    public GifDecoder(int maxImagePixels, int maxGifFrames, long maxAnimationMemoryBytes, MemoryBudget sharedBudget) {
+        this(
+                maxImagePixels,
+                maxGifFrames,
+                maxAnimationMemoryBytes,
+                sharedBudget,
+                null,
+                DEFAULT_PERMIT_TIMEOUT,
+                localPaletteTableCache());
     }
 
     /**
@@ -92,14 +100,14 @@ public final class GifDecoder {
      * @param maxImagePixels maximum {@code width * height} allowed per frame (S6)
      * @param maxGifFrames maximum number of frames allowed before refusing with {@link SourceRefusedException} (S6)
      * @param maxAnimationMemoryBytes maximum delta bytes allowed for one animation (S17)
-     * @param sharedBudget shared byte budget across all decoded animations (S17)
+     * @param sharedBudget shared byte budget across all decoded animations and caches (S17)
      * @param decodePermits optional shared semaphore of concurrent pixel permits (P18)
      */
     public GifDecoder(
             int maxImagePixels,
             int maxGifFrames,
             long maxAnimationMemoryBytes,
-            AnimationMemoryBudget sharedBudget,
+            MemoryBudget sharedBudget,
             @Nullable Semaphore decodePermits) {
         this(
                 maxImagePixels,
@@ -107,16 +115,63 @@ public final class GifDecoder {
                 maxAnimationMemoryBytes,
                 sharedBudget,
                 decodePermits,
-                DEFAULT_PERMIT_TIMEOUT);
+                DEFAULT_PERMIT_TIMEOUT,
+                localPaletteTableCache());
+    }
+
+    /**
+     * Creates a GIF decoder sharing both {@code sharedBudget} and {@code paletteTableProvider} with the rest of the
+     * media pipeline (P9, P18, S17).
+     *
+     * @param maxImagePixels maximum {@code width * height} allowed per frame (S6)
+     * @param maxGifFrames maximum number of frames allowed before refusing with {@link SourceRefusedException} (S6)
+     * @param maxAnimationMemoryBytes maximum delta bytes allowed for one animation (S17)
+     * @param sharedBudget shared byte budget across all decoded animations and caches (S17)
+     * @param decodePermits optional shared semaphore of concurrent pixel permits (P18)
+     * @param paletteTableProvider shared cached lookup of {@link OklabPaletteTable} per palette
+     */
+    public GifDecoder(
+            int maxImagePixels,
+            int maxGifFrames,
+            long maxAnimationMemoryBytes,
+            MemoryBudget sharedBudget,
+            @Nullable Semaphore decodePermits,
+            Function<MapPalette, OklabPaletteTable> paletteTableProvider) {
+        this(
+                maxImagePixels,
+                maxGifFrames,
+                maxAnimationMemoryBytes,
+                sharedBudget,
+                decodePermits,
+                DEFAULT_PERMIT_TIMEOUT,
+                paletteTableProvider);
     }
 
     GifDecoder(
             int maxImagePixels,
             int maxGifFrames,
             long maxAnimationMemoryBytes,
-            AnimationMemoryBudget sharedBudget,
+            MemoryBudget sharedBudget,
             @Nullable Semaphore decodePermits,
             Duration permitTimeout) {
+        this(
+                maxImagePixels,
+                maxGifFrames,
+                maxAnimationMemoryBytes,
+                sharedBudget,
+                decodePermits,
+                permitTimeout,
+                localPaletteTableCache());
+    }
+
+    private GifDecoder(
+            int maxImagePixels,
+            int maxGifFrames,
+            long maxAnimationMemoryBytes,
+            MemoryBudget sharedBudget,
+            @Nullable Semaphore decodePermits,
+            Duration permitTimeout,
+            Function<MapPalette, OklabPaletteTable> paletteTableProvider) {
         if (maxImagePixels < 1) {
             throw new IllegalArgumentException("maxImagePixels must be positive: " + maxImagePixels);
         }
@@ -133,6 +188,7 @@ public final class GifDecoder {
         this.sharedBudget = Objects.requireNonNull(sharedBudget, "sharedBudget");
         this.decodePermits = decodePermits;
         this.permitTimeout = Objects.requireNonNull(permitTimeout, "permitTimeout");
+        this.paletteTableProvider = Objects.requireNonNull(paletteTableProvider, "paletteTableProvider");
     }
 
     /**
@@ -336,7 +392,7 @@ public final class GifDecoder {
                     + " exceeds animation budget " + maxAnimationMemoryBytes);
         }
 
-        sharedBudget.reserve(deltaBytes);
+        sharedBudget.acquireOrThrow(deltaBytes, "animation refused");
 
         return nextAnimBytes;
     }
@@ -354,16 +410,23 @@ public final class GifDecoder {
     }
 
     private OklabPaletteTable paletteTable(MapPalette palette) {
-        long hash = palette.hash();
-        OklabPaletteTable existing = paletteTables.get(hash);
-        if (existing != null) {
-            return existing;
-        }
+        return paletteTableProvider.apply(palette);
+    }
 
-        OklabPaletteTable built = OklabPaletteTable.from(palette);
-        OklabPaletteTable raced = paletteTables.putIfAbsent(hash, built);
+    private static Function<MapPalette, OklabPaletteTable> localPaletteTableCache() {
+        Map<Long, OklabPaletteTable> cache = new ConcurrentHashMap<>();
+        return palette -> {
+            long hash = palette.hash();
+            OklabPaletteTable existing = cache.get(hash);
+            if (existing != null) {
+                return existing;
+            }
 
-        return raced != null ? raced : built;
+            OklabPaletteTable built = OklabPaletteTable.from(palette);
+            OklabPaletteTable raced = cache.putIfAbsent(hash, built);
+
+            return raced != null ? raced : built;
+        };
     }
 
     private static DecodedGif.Delta fullFrameDelta(byte[] tileOrder, int mapCount) {

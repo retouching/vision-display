@@ -5,14 +5,14 @@ This guide adds the Vision Display API dependency to a third-party plugin and cr
 
 ## Dependency
 
-Vision Display publishes its API artifact as `party.maigo.visiondisplay:vision-display-api`. Declare it as a
-compile-only dependency so the plugin uses the classes provided by the installed Vision Display jar at run time.
+Vision Display publishes its API artifact as `party.maigo.visiondisplay:api`. Declare it as a compile-only dependency so
+the plugin uses the classes provided by the installed Vision Display jar at run time.
 
 Gradle (Kotlin DSL):
 
 ```kotlin
 dependencies {
-    compileOnly("party.maigo.visiondisplay:vision-display-api:0.1.0")
+    compileOnly("party.maigo.visiondisplay:api:0.1.0")
 }
 ```
 
@@ -21,7 +21,7 @@ Maven:
 ```xml
 <dependency>
     <groupId>party.maigo.visiondisplay</groupId>
-    <artifactId>vision-display-api</artifactId>
+    <artifactId>api</artifactId>
     <version>0.1.0</version>
     <scope>provided</scope>
 </dependency>

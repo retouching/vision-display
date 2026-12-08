@@ -81,10 +81,10 @@ final class PlayerTrackerTest {
         tracker.onPlayerJoin(PLAYER_ID, WORLD_A);
         assertThat(scheduler.activePlayerTaskPeriods(PLAYER_ID)).containsExactly(ViewerCuller.NEAR_SAMPLE_TICKS);
 
-        scheduler.deliverSample(new PlayerView(PLAYER_ID, WORLD_A, 0.5, 64.5, 100.0));
+        scheduler.deliverSample(new PlayerView(PLAYER_ID, "Alice", WORLD_A, 0.5, 64.5, 100.0));
         assertThat(scheduler.activePlayerTaskPeriods(PLAYER_ID)).containsExactly(ViewerCuller.FAR_SAMPLE_TICKS);
 
-        scheduler.deliverSample(new PlayerView(PLAYER_ID, WORLD_A, 0.5, 64.5, 10.0));
+        scheduler.deliverSample(new PlayerView(PLAYER_ID, "Alice", WORLD_A, 0.5, 64.5, 10.0));
         assertThat(scheduler.activePlayerTaskPeriods(PLAYER_ID)).containsExactly(ViewerCuller.NEAR_SAMPLE_TICKS);
         assertThat(layout.mapCount()).isEqualTo(1);
     }
@@ -115,15 +115,15 @@ final class PlayerTrackerTest {
         addScreen(startedEngine, tracker, WORLD_A, 32, 24);
 
         tracker.onPlayerJoin(PLAYER_ID, WORLD_A);
-        scheduler.deliverSample(new PlayerView(PLAYER_ID, WORLD_A, 0.5, 64.5, 5.0));
+        scheduler.deliverSample(new PlayerView(PLAYER_ID, "Alice", WORLD_A, 0.5, 64.5, 5.0));
         waitUntil(() -> transport.spawnedFor(PLAYER_ID).size() == 1);
 
         tracker.noteRespawn(PLAYER_ID);
         tracker.noteRespawn(PLAYER_ID);
-        scheduler.deliverSample(new PlayerView(PLAYER_ID, WORLD_A, 0.5, 64.5, 5.0));
+        scheduler.deliverSample(new PlayerView(PLAYER_ID, "Alice", WORLD_A, 0.5, 64.5, 5.0));
         waitUntil(() -> startedEngine.stats("screen1").activeViewers() == 0);
 
-        scheduler.deliverSample(new PlayerView(PLAYER_ID, WORLD_A, 0.5, 64.5, 5.0));
+        scheduler.deliverSample(new PlayerView(PLAYER_ID, "Alice", WORLD_A, 0.5, 64.5, 5.0));
         waitUntil(() -> transport.spawnedFor(PLAYER_ID).size() == 2);
 
         assertThat(transport.spawnedFor(PLAYER_ID)).hasSize(2);

@@ -27,11 +27,11 @@ game ticks remain unaffected.
 1. Copy a `.vf` file encoded for the screen's exact map dimensions into `plugins/VisionDisplay/media/`, for example
    `intro.vf`.
 2. Run `/vd source hall video intro.vf loop=true`.
-   The plugin validates the file path inside `media/`, streams and decompresses blocks off the broadcast thread with a
-   bounded read-ahead buffer, and plays the video on the screen.
+   The plugin validates the file path inside `media/`, streams and decompresses blocks in the background with a bounded
+   read-ahead buffer, and plays the video on the screen.
 3. Run `/vd pause hall`, `/vd seek hall 1:30` or `/vd play hall` to control playback.
-   When a global video has no viewers, no frames are decoded; playback resumes from the preceding key frame when a viewer
-   returns.
+   When a global video has no viewers, no frames are decoded; playback resumes from the preceding key frame when a
+   viewer returns.
 
 ## Showing a remote URL image
 
@@ -44,7 +44,8 @@ game ticks remain unaffected.
 
 Periodic refreshes pause automatically while a screen has no viewers and resume when a viewer enters view distance.
 When a periodic refresh fails, the screen keeps its last valid frame and doubles the retry delay until the remote host
-recovers. Query strings are saved in `screens.yml` for persistence but never appear in chat messages, logs or `/vd list`.
+recovers. Query strings are saved in `screens.yml` for persistence but never appear in chat messages, logs or
+`/vd list`.
 
 ## Setting per-player content
 

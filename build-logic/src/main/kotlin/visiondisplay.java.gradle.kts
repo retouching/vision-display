@@ -133,12 +133,20 @@ val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
 dependencies {
     errorprone(libs.findLibrary("errorprone-core").get())
     errorprone(libs.findLibrary("nullaway").get())
+    compileOnly(libs.findLibrary("errorprone-annotations").get())
+    testCompileOnly(libs.findLibrary("errorprone-annotations").get())
 
     testImplementation(platform(libs.findLibrary("junit-bom").get()))
     testImplementation(libs.findLibrary("junit-jupiter").get())
     testRuntimeOnly(libs.findLibrary("junit-platform-launcher").get())
     testImplementation(libs.findLibrary("assertj-core").get())
     testImplementation(libs.findLibrary("archunit-junit6").get())
+}
+
+pluginManager.withPlugin("java-test-fixtures") {
+    dependencies {
+        "testFixturesCompileOnly"(libs.findLibrary("errorprone-annotations").get())
+    }
 }
 
 val testTmpDir = layout.buildDirectory.dir("tmp/test")

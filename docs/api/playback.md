@@ -29,9 +29,9 @@ if (playback.state() == PlaybackState.PLAYING) {
 ```
 
 Every method of `Playback` is thread-safe and returns immediately without blocking a server thread. `seek(Duration)`
-clamps positions past `duration()` to the end of the media and schedules key-frame reconstruction off the broadcast
-thread. On a static source, `state()` remains `PlaybackState.STOPPED` and `duration()` returns `Duration.ZERO`. See the
-Javadoc of `Playback` for the exact method contracts.
+clamps positions past `duration()` to the end of the media and schedules key-frame reconstruction in the background. On
+a static source, `state()` remains `PlaybackState.STOPPED` and `duration()` returns `Duration.ZERO`. See the Javadoc of
+`Playback` for the exact method contracts.
 
 ## Handling `PlaybackEndEvent`
 

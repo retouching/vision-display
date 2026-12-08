@@ -141,8 +141,14 @@ final class RegionTaskScheduler implements TaskScheduler {
                                 return;
                             }
 
+                            String playerName = player.getName();
                             onSample.accept(new PlayerView(
-                                    playerId, world.getUID(), location.getX(), location.getY(), location.getZ()));
+                                    playerId,
+                                    playerName != null ? playerName : "",
+                                    world.getUID(),
+                                    location.getX(),
+                                    location.getY(),
+                                    location.getZ()));
                         }),
                         () -> runSafely("player retired callback", () -> {
                             if (cancelled.compareAndSet(false, true)) {

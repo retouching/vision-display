@@ -16,6 +16,7 @@
 
 package party.maigo.visiondisplay.media.gif;
 
+import com.google.errorprone.annotations.concurrent.GuardedBy;
 import java.util.Objects;
 import java.util.concurrent.locks.ReentrantLock;
 import party.maigo.visiondisplay.core.provider.PulledFrameProvider;
@@ -30,10 +31,14 @@ import party.maigo.visiondisplay.core.provider.PulledFrameProvider;
 public final class GifFrameProvider implements PulledFrameProvider {
     private final DecodedGif gif;
     private final ReentrantLock lock = new ReentrantLock();
-    private int currentFrame = -1;
-    private boolean looping = true;
-    private boolean ended;
-    private boolean closed;
+
+    @GuardedBy("lock") private int currentFrame = -1;
+
+    @GuardedBy("lock") private boolean looping = true;
+
+    @GuardedBy("lock") private boolean ended;
+
+    @GuardedBy("lock") private boolean closed;
 
     /**
      * Creates a provider for {@code gif}, defaulting to looping playback.

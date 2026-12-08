@@ -278,8 +278,9 @@ tasks.withType<JavaCompile>().configureEach {
 - NullAway checks every class under `party.maigo.visiondisplay`, in JSpecify mode. `OnlyNullMarked` is never used:
   with it, a package whose `package-info.java` lacks `@NullMarked` would go unchecked without a message.
 - `@SuppressWarnings("NullAway")` is never written; the other rules of nullness are in [java.md](java.md).
-- These two lists are the starting lists. Lot 1 adjusts them during its first build, then they are frozen: from
-  then on, a change of either list is the owner's call.
+- These two lists are frozen in `build-logic/src/main/kotlin/visiondisplay.java.gradle.kts`
+  (`-Xlint:all,-serial,-processing -Werror`, Error Prone `2.53.0` with the twelve elevated checks and NullAway `0.14.4`
+  in JSpecify mode): from now on, a change of either list is the owner's call.
 - An exclusion is written once, in `visiondisplay.java`, with its reason. Never in the build file of a module,
   never as a `@SuppressWarnings` without a reason.
 - A lint that fires on a third-party jar is reported to the owner, never silenced in one module.
@@ -470,10 +471,10 @@ javaComponent.withVariantsFromConfiguration(configurations["testFixturesRuntimeE
 
 ## The example plugin
 
-`examples/` arrives at lot 12. It is a Gradle build of its own, with its own `settings.gradle.kts`: the root build
-does not include it, and the seven modules stay seven. It declares `party.maigo.visiondisplay:api` as a third-party
-plugin does, and `ci.yml` compiles it against the artifact of `api` that the same run builds. How that artifact
-reaches the example build is settled at the sketch of lot 12.
+`examples/` is a standalone Gradle build with its own `settings.gradle.kts`: the root build does not include it, and
+the seven modules stay seven. It declares `party.maigo.visiondisplay:api` as a third-party plugin does, and `ci.yml`
+publishes `:api` with `./gradlew :api:publishToMavenLocal` before compiling `examples/` with
+`./gradlew -p examples build`.
 
 ## The forge and the mirror
 
@@ -654,39 +655,14 @@ Git runs the hooks through `pre-commit`. Lot 1 writes `.pre-commit-config.yaml`,
 
 ## To confirm
 
-These points are not verified. Each one names the lot that settles it.
+The local build assumptions of lots 1, 2, 3, 5 and 12 (Gradle 9.9.3 configuration cache, strict dependency locking and
+SHA-256 verification metadata, pinned timestamped Spigot/Paper snapshots, JDK 25 `--release 21` lints, Error Prone
+`2.53.0`, NullAway `0.14.4`, `testOnJava21`, `me.champeau.jmh` `0.7.4`, `:api:javadoc` snippets, Shadow `9.6.1`
+service merging and `verifyPluginJar`, and `examples/` compilation via `publishToMavenLocal`) are verified on this
+build. Two post-release items remain for the owner on the first release:
 
-- The Gradle names of the snippets of this page (`lockMode`, `isCanBeResolved`,
-  `notCompatibleWithConfigurationCache`, `javaLauncher`, `options.errorprone`, `withVariantsFromConfiguration`):
-  lot 1, at the first build.
-- Whether one invocation accepts `--write-locks` and `--write-verification-metadata sha256` together, and whether
-  it also writes the lock state of `build-logic` and of the classpath of the build scripts, or whether
-  `build-logic` needs a run of its own: lot 1.
-- Whether Gradle resolves a pinned timestamped snapshot, and how dependency verification treats it: lot 1.
-- The coordinates and the timestamp of the Spigot API and of the Paper API of the oldest version of the range, the
-  URL of each repository, and the groups of their transitive dependencies that the filters must let through
-  (`net.md-5`, `com.mojang`): lot 1.
-- The artifact of Netty that holds `Channel`, and the version that the oldest server of the range ships: lot 1.
-- The lints that JDK 25 adds to `-Xlint:all` (`dangling-doc-comments`), and the `classfile` warnings on the jars of
-  the server APIs: lot 1, at the first build.
-- The names and the default severity of the Error Prone checks of this page, the names of the NullAway options, and
-  whether `UnusedVariable` accepts a pattern variable named `ignored`: lot 1, on the versions of the catalog.
-- Whether the configuration cache and the reproducible archives are defaults of the Gradle version of the catalog:
-  lot 1.
-- Whether a root project and a module of the same name conflict in the Gradle version of the catalog: lot 1.
-- The registration of `testOnJava21` beside the JVM Test Suite plugin, the name of the JUnit parameter of the
-  default timeout (`junit.jupiter.execution.timeout.default`), and the name of the ArchUnit module for the JUnit
-  major in use: lot 1.
-- `me.champeau.jmh` under the configuration cache, the wiring of `jmh.includes`, and the name of the task that
-  compiles the sources JMH generates: the first lot that has a benchmark.
-- `--snippet-path` passed through `addStringOption` with its leading dash: lot 2.
-- japicmp: the names `annotationExcludes` and `failOnSourceIncompatibility`, the resolution of the previous release
-  of the same coordinates, and the configuration cache: lot 2 for the names, lot 12 for the first comparison.
-- Shadow: the rewriting of class names in a merged service file, the `duplicatesStrategy` that
-  `mergeServiceFiles()` needs, and what `enableAutoRelocation` does to a project dependency: lot 5.
-- `com.vanniktech.maven.publish`: the Gradle properties it reads for the four secrets, and the signing in memory:
-  the lot that adds it.
-- GitHub: its recommendation on SHA pinning and on `env:`, the permissions that the attestation and the deployment
-  to GitHub Pages require, and whether Dependabot updates a `gradle.lockfile`: lot 1.
-- `pre-commit`: `default_install_hook_types` in the installed version, and a Conventional Commits hook that accepts
-  `fixup!`: lot 1.
+- `japicmp`: the first comparison against a published baseline once `0.1.0` is on Maven Central and `api-baseline` is
+  set in `gradle/libs.versions.toml`.
+- `com.vanniktech.maven.publish`, GitHub Actions attestation and GitHub Pages deployment: verified on the first real
+  pre-release (`v0.0.1-dev.1`) and stable (`v0.1.0`) tags once the owner configures the four secrets and enables GitHub
+  Pages.

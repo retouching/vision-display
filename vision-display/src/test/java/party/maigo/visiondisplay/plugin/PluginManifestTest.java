@@ -48,7 +48,7 @@ final class PluginManifestTest {
         assertThat(admin.getString("default")).isEqualTo("op");
 
         for (String sub : new String[] {
-            "create", "remove", "list", "source", "player", "refresh", "play", "pause", "seek", "reload"
+            "create", "remove", "list", "info", "source", "player", "refresh", "play", "pause", "seek", "reload"
         }) {
             String key = "visiondisplay.command." + sub;
             assertThat(manifest.getString("permissions." + key + ".default")).isEqualTo("op");

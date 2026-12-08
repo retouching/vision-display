@@ -13,13 +13,13 @@ is strictly positive with its unit and bounded by a hard ceiling; `0`, negative 
 
 1. Open `plugins/VisionDisplay/config.yml` in a text editor.
 2. Adjust values under `engine`, `limits` or `url` within the allowed ranges of the reference tables below.
-3. Run `/vd reload` to apply updated messages and settings that take effect immediately (`engine.view-distance`,
-   `engine.update-distance`, `limits.max-screen-size` for newly created or restored screens, and all `url` settings except
+3. Run `/vd reload` to apply updated messages and settings that take effect immediately (`engine.view-distance` and
+   `engine.update-distance` for newly created or subsequently restored screens, and all `url` settings except
    `url.connect-timeout`). Restart the server to apply settings that size thread pools, bandwidth budgets, map
    identifier ranges, HTTP client connect timeout or global limits (`engine.max-fps`, `engine.broadcast-threads`,
    `engine.media-threads`, `engine.bandwidth-per-viewer`, `engine.bandwidth-total`, `engine.map-id-start`,
-   `limits.max-screens`, `limits.max-image-pixels`, `limits.max-local-file-bytes`, `limits.max-total-memory`,
-   `url.connect-timeout`).
+   `limits.max-screen-size`, `limits.max-screens`, `limits.max-image-pixels`, `limits.max-local-file-bytes`,
+   `limits.max-gif-frames`, `limits.max-animation-memory`, `limits.max-total-memory`, `url.connect-timeout`).
 
 At server startup, an invalid key under `limits` or `url` stops the plugin from enabling. An invalid key under `engine`
 logs a warning and falls back to its default. During `/vd reload`, any invalid key in either `config.yml` or
@@ -41,8 +41,8 @@ logs a warning and falls back to its default. During `/vd reload`, any invalid k
 | `engine.max-fps` | Integer | `20` | `20` | Maximum broadcast frame rate per content group (applies on restart). |
 | `engine.broadcast-threads` | Integer | `2` | `8` | Number of platform threads in the broadcast pool (applies on restart). |
 | `engine.media-threads` | Integer | `2` | `8` | Number of platform threads in the media decoding pool (applies on restart). |
-| `engine.view-distance` | Integer (blocks) | `64` | `512` | Distance beyond which packet item frames are destroyed for a viewer. |
-| `engine.update-distance` | Integer (blocks) | `48` | `view-distance` | Distance beyond which map updates pause while item frames remain spawned. |
+| `engine.view-distance` | Integer (blocks) | `64` | `512` | Distance beyond which packet item frames are destroyed for a viewer (applies to newly created or restored screens on `/vd reload`). |
+| `engine.update-distance` | Integer (blocks) | `48` | `view-distance` | Distance beyond which map updates pause while item frames remain spawned (applies to newly created or restored screens on `/vd reload`). |
 | `engine.bandwidth-per-viewer` | Byte size (`B`, `KB`, `MB`, `GB`) | `2MB` | `16MB` | Uncompressed map bytes per second allowed for one viewer (applies on restart). |
 | `engine.bandwidth-total` | Byte size (`B`, `KB`, `MB`, `GB`) | `32MB` | `256MB` | Uncompressed map bytes per second allowed across all viewers (applies on restart). |
 | `engine.map-id-start` | Integer (`>= 0`) | `1000000` | `2147483647` | Starting virtual map identifier allocated to screens (applies on restart). |
@@ -51,7 +51,7 @@ logs a warning and falls back to its default. During `/vd reload`, any invalid k
 
 | Key | Type | Default | Ceiling | Effect |
 |---|---|---|---|---|
-| `limits.max-screen-size` | `<columns>x<rows>` | `16x9` | `32x32` | Maximum width and height of a screen in maps. |
+| `limits.max-screen-size` | `<columns>x<rows>` | `16x9` | `32x32` | Maximum width and height of a screen in maps (applies on restart). |
 | `limits.max-screens` | Integer | `64` | `512` | Maximum number of concurrent screens (applies on restart). |
 | `limits.max-image-pixels` | Integer | `16000000` | `67108864` | Maximum pixel count (`width * height`) of a source image before decoding (applies on restart). |
 | `limits.max-local-file-bytes` | Byte size (`B`, `KB`, `MB`, `GB`) | `16MB` | `64MB` | Maximum size of a local image or GIF file read from `media/` (applies on restart). |

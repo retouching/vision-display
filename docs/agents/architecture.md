@@ -261,6 +261,7 @@ to it.
 | video pool | platform threads, `VisionDisplay-video-<n>` | reads and inflates the `.vf` frames ahead of the playback, into a bounded read-ahead | a send, work on a canvas |
 | media pool | platform threads, `VisionDisplay-media-<n>`, bounded, with a bounded queue | decoding, scaling, colour conversion, dithering | network waits, code of another plugin |
 | virtual threads | one named executor, `VisionDisplay-io-<n>` | HTTP requests, file reads and writes, the producer of a `CustomSource` | CPU-bound loops |
+| url timer | one daemon platform thread, `VisionDisplay-url-timer`, with a bounded queue (`1024`) | wakes due URL refresh timers using the injected `Ticker` and dispatches refreshes to `VisionDisplay-io-<n>` | blocking I/O, decoding, work on a canvas |
 | events thread | one platform thread, `VisionDisplay-events`, with a bounded queue | fires the events that cannot be cancelled, in order ([api.md](api.md)) | engine work, a wait on the engine |
 | network threads | Netty threads, owned by the server | the packet listener: reads the type of an outbound packet, notes the player of a `Respawn`, returns | a lock, a call into the engine, a log, an exception, an allocation per packet |
 
@@ -543,22 +544,16 @@ static final ArchRule BUKKIT_SCHEDULER_HAS_ONE_USER = noClasses()
 
 ## To confirm
 
-These points are not verified. Each one names the lot or the in-game check that settles it; until then no code
-relies on it without that check.
+The local build and benchmark items (ArchUnit `1.5.1` rules and `allowEmptyShould(true)`, Error Prone `2.53.0` checks,
+and `CanvasLayoutBenchmark` confirming tile order in "Measured" of [performance.md](performance.md)) are verified. The
+following in-game items remain for the owner on real servers; until checked, no code relies on them:
 
-- Tile order of the canvas against map order: `CanvasLayoutBenchmark`, lot 3.
-- Whether the client keeps the data of a map when its item frame is destroyed. If it does, a viewer that returns
-  within the view distance could keep its dirty set and skip the full resend. Until an in-game check at lot 5 shows
-  it, a viewer that returns receives everything.
+- Whether the client keeps the data of a map when its item frame is destroyed. Until an in-game check shows it, a
+  viewer that returns within the view distance receives every tile.
 - Whether one encoded buffer suits every viewer of a group when ViaVersion is present: in-game check, with the
   optimisation of `prepare`.
-- The context class loader of a server thread on Spigot, Paper and Folia: in-game check at lots 5 and 6. The
-  bootstrap passes the class loader of the plugin in every case.
-- The thread on which PacketEvents calls an outbound packet listener, on each platform: lots 5 and 6.
-- Whether Bukkit unregisters the services of a plugin when it is disabled: lot 5. Until then the plugin class
+- The context class loader of a server thread on Spigot, Paper and Folia: in-game check. The bootstrap passes the class
+  loader of the plugin in every case.
+- The thread on which PacketEvents calls an outbound packet listener, on each platform: in-game check.
+- Whether Bukkit unregisters the services of a plugin when it is disabled: in-game check. Until then the plugin class
   unregisters the `ScreenService` itself.
-- ArchUnit: the failure of a rule without a matching class, and the fact that only the `synchronized` modifier of a
-  method is visible, never a `synchronized` block: lot 1, on the version of the catalog.
-- Error Prone: the names and the default severity of `MultipleTopLevelClasses`, `WildcardImport`,
-  `NonFinalStaticField`, `FieldCanBeFinal`, `UnnecessaryDefaultInEnumSwitch`, `SystemOut`, `SystemExitOutsideMain`,
-  `ArrayRecordComponent` and `EmptyCatch`: lot 1, on the version of the catalog.

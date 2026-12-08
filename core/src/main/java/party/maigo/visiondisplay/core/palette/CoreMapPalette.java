@@ -62,6 +62,29 @@ public final class CoreMapPalette implements MapPalette {
         return MINECRAFT_1_21;
     }
 
+    /**
+     * Validates that every unsigned byte in {@code indices} is within {@code palette.size()}, allocating zero bytes
+     * (P3, P14).
+     *
+     * @param indices palette index buffer to check
+     * @param palette active map palette
+     * @return {@code -1} when every byte is valid, or the first offending position in {@code indices}
+     */
+    public static int validateIndices(byte[] indices, MapPalette palette) {
+        Objects.requireNonNull(indices, "indices");
+        Objects.requireNonNull(palette, "palette");
+
+        int paletteSize = palette.size();
+
+        for (int i = 0; i < indices.length; i++) {
+            if (Byte.toUnsignedInt(indices[i]) >= paletteSize) {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
     private static CoreMapPalette load(String resourceName) {
         Objects.requireNonNull(resourceName, "resourceName");
 

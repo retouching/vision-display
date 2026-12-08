@@ -16,6 +16,7 @@
 
 package party.maigo.visiondisplay.media.file;
 
+import com.google.errorprone.annotations.concurrent.GuardedBy;
 import java.nio.file.Path;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -24,28 +25,38 @@ import java.util.Objects;
 import java.util.concurrent.locks.ReentrantLock;
 import org.jspecify.annotations.Nullable;
 import party.maigo.visiondisplay.api.source.RenderOptions;
+import party.maigo.visiondisplay.core.engine.MemoryBudget;
 import party.maigo.visiondisplay.core.provider.IndexedFrame;
 
 /**
- * Byte-bounded LRU cache of decoded {@link IndexedFrame} instances shared across screens (P4, P9).
+ * Byte-bounded LRU cache of decoded {@link IndexedFrame} instances shared across screens (P4, P9, S17).
  *
  * <p>Eviction order is least-recently-used. Evicting an entry removes only the cache's reference: any active
  * {@link StaticImageProvider} that already received the {@link IndexedFrame} continues to serve it safely.
  *
- * <p>Thread-safe: all mutable state ({@code entries} and {@code usedBytes}) is guarded by {@code lock}.
+ * <p>Thread-safe: all mutable state ({@code entries} and {@code usedBytes}) is guarded by {@code lock}, and every
+ * cached byte is accounted against the shared {@link MemoryBudget}.
  */
 final class FrameCache {
     private final long maxBytes;
+    private final MemoryBudget totalBudget;
     private final ReentrantLock lock = new ReentrantLock();
-    private final LinkedHashMap<Key, IndexedFrame> entries = new LinkedHashMap<>(16, 0.75f, true);
-    private long usedBytes;
+
+    @GuardedBy("lock") private final LinkedHashMap<Key, IndexedFrame> entries = new LinkedHashMap<>(16, 0.75f, true);
+
+    @GuardedBy("lock") private long usedBytes;
 
     FrameCache(long maxBytes) {
+        this(maxBytes, new MemoryBudget(maxBytes));
+    }
+
+    FrameCache(long maxBytes, MemoryBudget totalBudget) {
         if (maxBytes < 1L) {
             throw new IllegalArgumentException("maxBytes must be positive: " + maxBytes);
         }
 
         this.maxBytes = maxBytes;
+        this.totalBudget = Objects.requireNonNull(totalBudget, "totalBudget");
     }
 
     @Nullable IndexedFrame lookup(Key key) {
@@ -70,13 +81,25 @@ final class FrameCache {
 
         lock.lock();
         try {
-            IndexedFrame previous = entries.put(key, frame);
+            IndexedFrame previous = entries.remove(key);
             if (previous != null) {
-                usedBytes -= previous.pixels().length;
+                long prevBytes = previous.pixels().length;
+                usedBytes -= prevBytes;
+                totalBudget.release(prevBytes);
             }
 
+            while (usedBytes + frameBytes > maxBytes && evictOneLocked()) {
+                // Evict least-recently-used entries until within per-cache cap.
+            }
+
+            while (!totalBudget.tryAcquire(frameBytes)) {
+                if (!evictOneLocked()) {
+                    return;
+                }
+            }
+
+            entries.put(key, frame);
             usedBytes += frameBytes;
-            evictToLimit();
         } finally {
             lock.unlock();
         }
@@ -95,20 +118,27 @@ final class FrameCache {
         lock.lock();
         try {
             entries.clear();
+            long released = usedBytes;
             usedBytes = 0L;
+            totalBudget.release(released);
         } finally {
             lock.unlock();
         }
     }
 
-    private void evictToLimit() {
+    @GuardedBy("lock") private boolean evictOneLocked() {
         Iterator<Map.Entry<Key, IndexedFrame>> iterator = entries.entrySet().iterator();
-
-        while (usedBytes > maxBytes && iterator.hasNext()) {
-            Map.Entry<Key, IndexedFrame> oldest = iterator.next();
-            usedBytes -= oldest.getValue().pixels().length;
-            iterator.remove();
+        if (!iterator.hasNext()) {
+            return false;
         }
+
+        Map.Entry<Key, IndexedFrame> oldest = iterator.next();
+        long evictedBytes = oldest.getValue().pixels().length;
+        usedBytes -= evictedBytes;
+        iterator.remove();
+        totalBudget.release(evictedBytes);
+
+        return true;
     }
 
     record Key(Path file, RenderOptions options, int columns, int rows, long paletteHash) {

@@ -73,7 +73,6 @@ final class ScreenStorageTest {
                 ScreenFacing.NORTH,
                 4,
                 3,
-                true,
                 new PersistedImageSource("banner.png", FitMode.FILL, DitherMode.BAYER, 128)));
 
         String written = Files.readString(screensFile);
@@ -102,8 +101,7 @@ final class ScreenStorageTest {
         assertThat(urlSource.toString()).doesNotContain("secret-token-99");
         assertThat(urlSource.toString()).contains("https://cdn.example.com/map.png");
 
-        storage.recordCreated(
-                new PersistedScreen("board", "world", 1, 64, 2, ScreenFacing.SOUTH, 2, 2, true, urlSource));
+        storage.recordCreated(new PersistedScreen("board", "world", 1, 64, 2, ScreenFacing.SOUTH, 2, 2, urlSource));
 
         var reloaded = new ScreenStorage(tempDir, PluginSettings::defaults, Runnable::run, logger);
         reloaded.load();
@@ -131,7 +129,7 @@ final class ScreenStorageTest {
         });
         storage.load();
 
-        storage.recordCreated(new PersistedScreen("hall", "world", 10, 70, 0, ScreenFacing.NORTH, 4, 3, true, null));
+        storage.recordCreated(new PersistedScreen("hall", "world", 10, 70, 0, ScreenFacing.NORTH, 4, 3, null));
 
         assertThat(Files.readString(screensFile)).isEqualTo(original);
         assertThat(storage.screens()).extracting(PersistedScreen::id).containsExactly("lobby", "hall");
@@ -146,7 +144,7 @@ final class ScreenStorageTest {
         var storage = new ScreenStorage(tempDir, PluginSettings::defaults, Runnable::run, logger);
 
         storage.load();
-        storage.recordCreated(new PersistedScreen("newScreen", "world", 1, 2, 3, ScreenFacing.EAST, 1, 1, true, null));
+        storage.recordCreated(new PersistedScreen("newScreen", "world", 1, 2, 3, ScreenFacing.EAST, 1, 1, null));
 
         assertThat(storage.isReadFailed()).isTrue();
         assertThat(Files.readString(screensFile)).isEqualTo(corrupted);
@@ -159,9 +157,8 @@ final class ScreenStorageTest {
         var logger = noopLogger();
         var storage = new ScreenStorage(tempDir, PluginSettings::defaults, Runnable::run, logger);
         storage.recordCreated(
-                new PersistedScreen("nether_wall", "world_nether", 5, 64, 5, ScreenFacing.WEST, 3, 2, true, null));
-        storage.recordCreated(
-                new PersistedScreen("overworld_wall", "world", 0, 64, 0, ScreenFacing.NORTH, 2, 2, true, null));
+                new PersistedScreen("nether_wall", "world_nether", 5, 64, 5, ScreenFacing.WEST, 3, 2, null));
+        storage.recordCreated(new PersistedScreen("overworld_wall", "world", 0, 64, 0, ScreenFacing.NORTH, 2, 2, null));
 
         UUID overworldId = UUID.randomUUID();
         UUID netherId = UUID.randomUUID();
@@ -197,7 +194,7 @@ final class ScreenStorageTest {
 
         var storage = new ScreenStorage(tempDir, PluginSettings::defaults, Runnable::run, noopLogger());
         storage.recordCreated(new PersistedScreen(
-                "cinema", "world", 10, 64, 20, ScreenFacing.NORTH, 2, 1, true, PersistedSource.video("demo.vf", true)));
+                "cinema", "world", 10, 64, 20, ScreenFacing.NORTH, 2, 1, PersistedSource.video("demo.vf", true)));
 
         var reloaded = new ScreenStorage(tempDir, PluginSettings::defaults, Runnable::run, noopLogger());
         reloaded.load();
@@ -205,6 +202,40 @@ final class ScreenStorageTest {
         assertThat(reloaded.screens()).hasSize(1);
         PersistedScreen entry = reloaded.screens().getFirst();
         assertThat(entry.source()).isEqualTo(new PersistedVideoSource("demo.vf", true));
+    }
+
+    @Test
+    void drainWritesWaitsForInFlightAsyncWriteToFinish(@TempDir Path tempDir) throws Exception {
+        var writeStarted = new java.util.concurrent.CountDownLatch(1);
+        var allowFinish = new java.util.concurrent.CountDownLatch(1);
+        var writeFinished = new java.util.concurrent.atomic.AtomicBoolean();
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+
+        try {
+            var storage = new ScreenStorage(tempDir, PluginSettings::defaults, executor, noopLogger(), (path, yaml) -> {
+                writeStarted.countDown();
+                try {
+                    allowFinish.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                writeFinished.set(true);
+            });
+
+            storage.recordCreated(new PersistedScreen("s1", "world", 0, 64, 0, ScreenFacing.NORTH, 1, 1, null));
+            assertThat(writeStarted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                    .isTrue();
+
+            var drainer = Thread.ofVirtual().start(allowFinish::countDown);
+
+            storage.drainWrites(
+                    System.nanoTime() + java.time.Duration.ofSeconds(5).toNanos(), System::nanoTime);
+            drainer.join(2_000L);
+
+            assertThat(writeFinished.get()).isTrue();
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     private static final class FakeScreenService implements ScreenService {

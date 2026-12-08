@@ -24,6 +24,9 @@ public final class ViewerCuller {
     /** Distance in blocks beyond {@code viewDistance} before an already-entered viewer leaves (P11). */
     public static final int LEAVE_HYSTERESIS_BLOCKS = 8;
 
+    /** Distance in blocks behind the screen plane before an active viewer pauses, avoiding plane flicker (P11). */
+    public static final double PLANE_HYSTERESIS_BLOCKS = 0.5;
+
     /** Margin in blocks beyond {@code viewDistance} within which a player uses the near sampling cadence (P11). */
     public static final int SAMPLE_MARGIN_BLOCKS = 16;
 
@@ -66,7 +69,11 @@ public final class ViewerCuller {
         }
 
         double updateDist = updateDistance;
-        if (distSq > updateDist * updateDist || !layout.isInFront(snapshot.x(), snapshot.y(), snapshot.z())) {
+        double signedDistance = layout.signedDistanceToPlane(snapshot.x(), snapshot.y(), snapshot.z());
+        boolean inFront =
+                current == ViewerStatus.ACTIVE ? signedDistance >= -PLANE_HYSTERESIS_BLOCKS : signedDistance >= 0.0;
+
+        if (distSq > updateDist * updateDist || !inFront) {
             return ViewerStatus.PAUSED;
         }
 

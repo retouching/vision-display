@@ -177,6 +177,37 @@ final class CoreMapPaletteTest {
         assertThat(sink).isNotEqualTo(Integer.MIN_VALUE);
     }
 
+    @Test
+    void validatesPaletteIndicesWithoutAllocating() {
+        ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        CoreMapPalette palette = CoreMapPalette.minecraft1_21();
+        var random = new SplittableRandom(42);
+        byte[] indices = new byte[16_384];
+
+        for (int i = 0; i < indices.length; i++) {
+            indices[i] = (byte) random.nextInt(palette.size());
+        }
+
+        assertThat(CoreMapPalette.validateIndices(indices, palette)).isEqualTo(-1);
+
+        int sink = 0;
+        for (int i = 0; i < 2_000; i++) {
+            sink += CoreMapPalette.validateIndices(indices, palette);
+        }
+
+        long before = threads.getCurrentThreadAllocatedBytes();
+        for (int i = 0; i < 1_000; i++) {
+            sink += CoreMapPalette.validateIndices(indices, palette);
+        }
+        long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+
+        assertThat(allocated).isLessThan(ALLOWED_BYTES);
+        assertThat(sink).isEqualTo(-3_000);
+
+        indices[42] = (byte) palette.size();
+        assertThat(CoreMapPalette.validateIndices(indices, palette)).isEqualTo(42);
+    }
+
     private static int squaredDistance(int argbA, int argbB) {
         int dr = ((argbA >>> 16) & 0xFF) - ((argbB >>> 16) & 0xFF);
         int dg = ((argbA >>> 8) & 0xFF) - ((argbB >>> 8) & 0xFF);

@@ -19,7 +19,9 @@ package party.maigo.visiondisplay.core.format;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sun.management.ThreadMXBean;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
@@ -256,6 +258,75 @@ final class VfFormatTest {
                 frame.orElseThrow().applyTo(canvas, dirty);
                 frame = reader.readNextFrame();
             }
+        }
+    }
+
+    @Test
+    void appliesDeltaWithoutAllocating() {
+        ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        var random = new SplittableRandom(42);
+        int maps = 4;
+        byte[] canvas = validNoise(maps, random);
+        long[] masks = new long[maps];
+        long[] dirty = new long[maps];
+        byte[] tileData = new byte[maps * Canvas.MAP_BYTES];
+
+        for (int m = 0; m < maps; m++) {
+            masks[m] = 0x0F0F_0F0F_0F0F_0F0FL;
+        }
+        for (int i = 0; i < tileData.length; i++) {
+            tileData[i] = (byte) random.nextInt(PALETTE.size());
+        }
+
+        for (int i = 0; i < 2_000; i++) {
+            VfFrame.applyDelta(masks, tileData, canvas, dirty);
+        }
+
+        long before = threads.getCurrentThreadAllocatedBytes();
+        for (int i = 0; i < 1_000; i++) {
+            VfFrame.applyDelta(masks, tileData, canvas, dirty);
+        }
+        long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+
+        assertThat(allocated).isLessThan(1_024L);
+    }
+
+    @Test
+    void readsFramesIntoReusableBuffersWithoutPerFrameAllocation(@TempDir Path tempDir) throws IOException {
+        ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        Path file = tempDir.resolve("alloc.vf");
+        var random = new SplittableRandom(99);
+        int totalFrames = 260;
+        byte[] current = validNoise(1, random);
+
+        try (var writer = new VfWriter(file, 1, 1, 20, 1, PALETTE, false, totalFrames)) {
+            for (int i = 0; i < totalFrames; i++) {
+                writer.writeFrame(current, i == 0);
+                current = mutateValidTiles(current, 4, random);
+            }
+            writer.finish();
+        }
+
+        long[] masksOut = new long[1];
+        byte[] tileDataOut = new byte[Canvas.MAP_BYTES];
+
+        try (VfReader reader = VfReader.open(file, PALETTE)) {
+            int warmup = 150;
+            for (int i = 0; i < warmup; i++) {
+                assertThat(reader.readNextFrameInto(masksOut, tileDataOut)).isGreaterThanOrEqualTo(0);
+            }
+
+            int sink = 0;
+            long before = threads.getCurrentThreadAllocatedBytes();
+            int measured = 50;
+            for (int i = 0; i < measured; i++) {
+                sink += reader.readNextFrameInto(masksOut, tileDataOut);
+            }
+            long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+
+            // Within a single decompressed zstd block, VfReader allocates zero bytes per frame (P3).
+            assertThat(sink).isPositive();
+            assertThat(allocated).isLessThan(1_024L);
         }
     }
 

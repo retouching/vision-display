@@ -42,6 +42,11 @@ jobs:
       - name: Run full check
         run: ./gradlew check
 
+      - name: Build example plugin against local API
+        run: |
+          ./gradlew :api:publishToMavenLocal
+          ./gradlew -p examples build
+
       - name: Build plugin and CLI jars
         run: ./gradlew :vision-display:shadowJar :cli:shadowJar
 

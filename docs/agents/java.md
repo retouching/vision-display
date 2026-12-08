@@ -829,25 +829,13 @@ by the task reviewer ([workflow.md](workflow.md)). An agent never disables a che
 
 ## To confirm
 
-These points are not verified. Each one names the lot or the check that settles it; until then no code relies on
-it without that check.
+The local compiler and tooling items of lots 1 through 8 (palantir-java-format blank-line handling, Error Prone
+`2.53.0` checks including `GuardedBy` and `UnusedVariable`, ArchUnit `synchronized` modifier inspection, JDK 25
+`--release 21` `-Xlint:all,-serial,-processing`, Spigot 1.21 `Event` handler contracts and `getDataFolder()`, and
+`URISyntaxException` input quoting) are verified on this build. The following runtime server checks remain for the
+owner in-game:
 
-- palantir-java-format keeps the blank lines of the author, never adds one inside a method body, and already puts
-  the blank line between two members: lot 1, on the version of the catalog.
-- Error Prone `UnusedVariable` accepts a pattern binding named `ignored` in a `switch`: first build of lot 1.
-- The names and the default severity of the Error Prone checks of the table above (`ArrayRecordComponent`,
-  `UnnecessaryDefaultInEnumSwitch`, `FieldCanBeFinal`, `GuardedBy`, `NonFinalStaticField`, `EmptyCatch`,
-  `InterruptedExceptionSwallowed`, `FutureReturnValueIgnored`, `ReturnsNullCollection`, `SystemOut`,
-  `SystemExitOutsideMain`, `WildcardImport`, `MultipleTopLevelClasses`): lot 1, on the version of the catalog.
-- ArchUnit sees the `synchronized` modifier of a method and never a `synchronized` block: lot 1.
-- The lints of `-Xlint:all` that JDK 25 reports on this code, and the list of those switched off
-  ([build.md](build.md)): first build of lot 1.
-- Bukkit requires `getHandlers()` and the static `getHandlerList()` on an event, and Spigot 1.21 gives the data
-  folder of a plugin as a `java.io.File` only: the Javadoc of Spigot 1.21, at lot 5.
-- Whether the server calls a listener class and its `@EventHandler` methods when they are not `public`: lot 5.
-  Until then they are `public`.
-- Whether Bukkit unregisters the services of a plugin when it is disabled: lot 5
-  ([architecture.md](architecture.md)).
-- What PacketEvents does with an exception that a packet listener throws: lot 5. Until then the listener catches
-  everything it may throw.
-- The message of `URISyntaxException` quotes the whole input: the Javadoc of the JDK, at lot 8.
+- Whether the server calls a listener class and its `@EventHandler` methods when they are not `public` (kept `public`).
+- Whether Bukkit unregisters the services of a plugin when it is disabled ([architecture.md](architecture.md); the
+  plugin unregisters `ScreenService` explicitly).
+- What PacketEvents does with an exception that a packet listener throws (the listener catches all runtime errors).

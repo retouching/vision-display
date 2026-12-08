@@ -42,6 +42,7 @@ files. A screen is a wall of maps in packet-only item frames; no real entities o
 | `/vd create <id> <columns>x<rows>` | `visiondisplay.command.create` | Player | Creates a screen on the targeted block face and saves it to `screens.yml`. |
 | `/vd remove <id>` | `visiondisplay.command.remove` | Any | Removes the screen, destroys its packet item frames and deletes it from `screens.yml`. |
 | `/vd list` | `visiondisplay.command.list` | Any | Lists all registered screens with their size, world and current source. |
+| `/vd info <id>` | `visiondisplay.command.info` | Any | Shows the geometry, global source (with any URL query string omitted), viewer and group counts, runtime statistics and playback state of a screen. |
 | `/vd source <id> image <file> [options]` | `visiondisplay.command.source` | Any | Sets a global still image or animated GIF source from `plugins/VisionDisplay/media/`. |
 | `/vd source <id> url <url> [refresh=<dur>] [options]` | `visiondisplay.command.source` | Any | Sets a global remote URL image source with optional periodic refresh. |
 | `/vd source <id> video <file> [loop=true\|false]` | `visiondisplay.command.source` | Any | Sets a global `.vf` video source from `plugins/VisionDisplay/media/`. |

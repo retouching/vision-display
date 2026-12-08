@@ -16,6 +16,7 @@
 
 package party.maigo.visiondisplay.core.schedule;
 
+import com.google.errorprone.annotations.concurrent.GuardedBy;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -34,10 +35,14 @@ import java.util.function.Consumer;
  */
 public final class FakeTaskScheduler implements TaskScheduler {
     private final ReentrantLock lock = new ReentrantLock();
-    private final Deque<Runnable> globalQueue = new ArrayDeque<>();
-    private final Map<UUID, Deque<Runnable>> playerQueues = new HashMap<>();
-    private final List<ScheduledRepeating> globalRepeating = new ArrayList<>();
-    private final Map<UUID, List<PlayerRepeating>> playerRepeating = new HashMap<>();
+
+    @GuardedBy("lock") private final Deque<Runnable> globalQueue = new ArrayDeque<>();
+
+    @GuardedBy("lock") private final Map<UUID, Deque<Runnable>> playerQueues = new HashMap<>();
+
+    @GuardedBy("lock") private final List<ScheduledRepeating> globalRepeating = new ArrayList<>();
+
+    @GuardedBy("lock") private final Map<UUID, List<PlayerRepeating>> playerRepeating = new HashMap<>();
 
     /** Creates an empty fake task scheduler. */
     public FakeTaskScheduler() {}

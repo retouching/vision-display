@@ -28,11 +28,12 @@ final class ViewerCullerTest {
     private static final UUID WORLD = new UUID(1L, 1L);
     private static final UUID OTHER_WORLD = new UUID(2L, 2L);
     private static final UUID PLAYER = new UUID(3L, 3L);
+    private static final String PLAYER_NAME = "Alice";
 
     @Test
     void returnsAbsentWhenPlayerIsInDifferentWorld() {
         ScreenLayout layout = southScreen();
-        var snapshot = new PlayerSnapshot(PLAYER, OTHER_WORLD, 0.5, 64.5, 5.5);
+        var snapshot = new PlayerSnapshot(PLAYER, PLAYER_NAME, OTHER_WORLD, 0.5, 64.5, 5.5);
 
         ViewerStatus status = ViewerCuller.evaluate(layout, 64, 48, ViewerStatus.ACTIVE, snapshot);
 
@@ -42,7 +43,7 @@ final class ViewerCullerTest {
     @Test
     void returnsActiveWhenWithinUpdateDistanceAndInFront() {
         ScreenLayout layout = southScreen();
-        var snapshot = new PlayerSnapshot(PLAYER, WORLD, 0.5, 64.5, 10.5);
+        var snapshot = new PlayerSnapshot(PLAYER, PLAYER_NAME, WORLD, 0.5, 64.5, 10.5);
 
         ViewerStatus status = ViewerCuller.evaluate(layout, 64, 48, ViewerStatus.ABSENT, snapshot);
 
@@ -52,7 +53,7 @@ final class ViewerCullerTest {
     @Test
     void returnsPausedWhenBehindScreenPlane() {
         ScreenLayout layout = southScreen();
-        var snapshot = new PlayerSnapshot(PLAYER, WORLD, 0.5, 64.5, -5.5);
+        var snapshot = new PlayerSnapshot(PLAYER, PLAYER_NAME, WORLD, 0.5, 64.5, -5.5);
 
         ViewerStatus status = ViewerCuller.evaluate(layout, 64, 48, ViewerStatus.ACTIVE, snapshot);
 
@@ -62,7 +63,7 @@ final class ViewerCullerTest {
     @Test
     void returnsPausedWhenBetweenUpdateAndViewDistance() {
         ScreenLayout layout = southScreen();
-        var snapshot = new PlayerSnapshot(PLAYER, WORLD, 0.5, 64.5, 55.5);
+        var snapshot = new PlayerSnapshot(PLAYER, PLAYER_NAME, WORLD, 0.5, 64.5, 55.5);
 
         ViewerStatus status = ViewerCuller.evaluate(layout, 64, 48, ViewerStatus.ACTIVE, snapshot);
 
@@ -72,8 +73,8 @@ final class ViewerCullerTest {
     @Test
     void appliesLeaveHysteresisBeforeReturningAbsent() {
         ScreenLayout layout = southScreen();
-        var justBeyondView = new PlayerSnapshot(PLAYER, WORLD, 0.5, 64.5, 68.5);
-        var beyondHysteresis = new PlayerSnapshot(PLAYER, WORLD, 0.5, 64.5, 73.5);
+        var justBeyondView = new PlayerSnapshot(PLAYER, PLAYER_NAME, WORLD, 0.5, 64.5, 68.5);
+        var beyondHysteresis = new PlayerSnapshot(PLAYER, PLAYER_NAME, WORLD, 0.5, 64.5, 73.5);
 
         ViewerStatus entering = ViewerCuller.evaluate(layout, 64, 48, ViewerStatus.ABSENT, justBeyondView);
         ViewerStatus staying = ViewerCuller.evaluate(layout, 64, 48, ViewerStatus.ACTIVE, justBeyondView);
@@ -82,6 +83,25 @@ final class ViewerCullerTest {
         assertThat(entering).isEqualTo(ViewerStatus.ABSENT);
         assertThat(staying).isEqualTo(ViewerStatus.PAUSED);
         assertThat(leaving).isEqualTo(ViewerStatus.ABSENT);
+    }
+
+    @Test
+    void appliesPlaneHysteresisToPreventFlickeringAtScreenPlaneBoundary() {
+        ScreenLayout layout = southScreen();
+        var slightlyBehind = new PlayerSnapshot(PLAYER, PLAYER_NAME, WORLD, 0.5, 64.5, 0.2);
+        var clearlyBehind = new PlayerSnapshot(PLAYER, PLAYER_NAME, WORLD, 0.5, 64.5, -0.1);
+        var backInFront = new PlayerSnapshot(PLAYER, PLAYER_NAME, WORLD, 0.5, 64.5, 0.6);
+
+        ViewerStatus stayingActive = ViewerCuller.evaluate(layout, 64, 48, ViewerStatus.ACTIVE, slightlyBehind);
+        ViewerStatus enteringPaused = ViewerCuller.evaluate(layout, 64, 48, ViewerStatus.ACTIVE, clearlyBehind);
+        ViewerStatus stayingPaused = ViewerCuller.evaluate(layout, 64, 48, ViewerStatus.PAUSED, slightlyBehind);
+        ViewerStatus resumingActive = ViewerCuller.evaluate(layout, 64, 48, ViewerStatus.PAUSED, backInFront);
+
+        assertThat(ViewerCuller.PLANE_HYSTERESIS_BLOCKS).isPositive();
+        assertThat(stayingActive).isEqualTo(ViewerStatus.ACTIVE);
+        assertThat(enteringPaused).isEqualTo(ViewerStatus.PAUSED);
+        assertThat(stayingPaused).isEqualTo(ViewerStatus.PAUSED);
+        assertThat(resumingActive).isEqualTo(ViewerStatus.ACTIVE);
     }
 
     private static ScreenLayout southScreen() {

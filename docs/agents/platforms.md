@@ -372,18 +372,12 @@ void refresh(CommandSender sender, Screen screen) {
 
 ## To confirm
 
-- The names of the PacketEvents methods used in this page and in the models: the silent write and the flush,
-  `PacketListener.onPacketSend`, `PacketSendEvent.getPacketType`, `User.getUUID`, the accessor of the channel of a
-  player, the accessor of the connection state, and the calls that give the version of PacketEvents and the version
-  of the server. Lot 5, on the version of the catalog.
-- The thread on which PacketEvents calls an outbound packet listener on each platform: lots 5 and 6.
-- Whether a packet written with a silent method still goes through ViaVersion: in-game check at lot 5.
-- Whether the jar of the PacketEvents plugin relocates Adventure: lot 5. The rule on `net.kyori` holds either way.
-- What the client does with a bundle over 4,096 packets, and that bound on 26.x: in-game check at lot 5, with a
-  16 × 9 screen that shows noise.
-- Whether Bukkit calls `onDisable` when `onEnable` disables the plugin, and when `onEnable` throws: lot 5.
-- What `ConfigurationSection.getInt` returns for a value of the wrong type or out of range: lot 5. The reader never
-  relies on it.
-- Where `ImageIO` looks for its reader providers, and what `IIORegistry` keeps after a registration: lot 4, on a
-  server.
-- The Netty version of the oldest server of the range: lot 5.
+The compile-time platform items of lots 4 and 5 (PacketEvents `2.14.0` API method signatures, `ConfigurationSection`
+parsing without relying on `getInt` defaults, `ImageIO` WebP instantiation without `IIORegistry`, and Netty `4.1.97`
+channel APIs) are verified on this build. The following in-game checks remain for the owner on Spigot, Paper, Leaf and
+Folia:
+
+- The thread on which PacketEvents calls an outbound packet listener on each platform.
+- Whether a packet written with a silent method still goes through ViaVersion.
+- What the client does with a bundle over 4,096 packets, and that bound on 26.x, with a 16 × 9 screen showing noise.
+- Whether Bukkit calls `onDisable` when `onEnable` disables the plugin or throws (startup rollback already cleans up).

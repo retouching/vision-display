@@ -95,7 +95,8 @@ final class StartedPlugin {
             BukkitEngine engine = BukkitBootstrap.start(plugin, initialSettings.engine(), logger);
             stops.addFirst(engine::stop);
 
-            var imageResolver = new ImageResolver(initialSettings.media(), engine.ioExecutor(), ticker, logger);
+            var imageResolver = new ImageResolver(
+                    initialSettings.media(), engine.ioExecutor(), engine.memoryBudget(), ticker, logger);
             engine.resolvers().register(imageResolver);
             stops.addFirst(imageResolver::stop);
 
@@ -103,6 +104,7 @@ final class StartedPlugin {
                     () -> settingsRef.get().url(),
                     imageResolver.converter(),
                     initialSettings.media().maxCacheBytes(),
+                    engine.memoryBudget(),
                     engine.ioExecutor(),
                     imageResolver.mediaExecutor(),
                     ticker,
@@ -118,6 +120,8 @@ final class StartedPlugin {
             engine.resolvers().register(videoResolver);
             stops.addFirst(videoResolver::stop);
 
+            stops.addFirst(engine::stopEngine);
+
             ScreenService service = engine.service();
             plugin.getServer()
                     .getServicesManager()
@@ -129,6 +133,7 @@ final class StartedPlugin {
                     uuid -> plugin.getServer().getPlayer(uuid),
                     () -> plugin.getServer().getConsoleSender());
             var storage = new ScreenStorage(dataFolder, settingsRef::get, engine.ioExecutor(), logger);
+            stops.addFirst(deadline -> storage.drainWrites(deadline, ticker));
             var mediaIndex = new MediaFileIndex();
 
             var worldListener = new WorldLifecycleListener(plugin, service, storage, mediaRoot);

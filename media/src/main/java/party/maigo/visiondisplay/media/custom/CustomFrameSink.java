@@ -29,6 +29,7 @@ import party.maigo.visiondisplay.api.source.FrameSink;
 import party.maigo.visiondisplay.api.source.RenderOptions;
 import party.maigo.visiondisplay.core.canvas.Canvas;
 import party.maigo.visiondisplay.core.geometry.ScreenLayout;
+import party.maigo.visiondisplay.core.palette.CoreMapPalette;
 import party.maigo.visiondisplay.core.provider.FrameReceiver;
 import party.maigo.visiondisplay.core.provider.IndexedFrame;
 import party.maigo.visiondisplay.media.dither.Ditherer;
@@ -141,11 +142,10 @@ final class CustomFrameSink implements FrameSink {
                     "indexed frame length mismatch: expected " + pixelCount + ", found " + indices.length);
         }
 
-        for (int i = 0; i < indices.length; i++) {
-            int unsigned = Byte.toUnsignedInt(indices[i]);
-            if (!palette.isValidIndex(unsigned)) {
-                throw new IllegalArgumentException("palette index out of range at pixel " + i + ": " + unsigned);
-            }
+        int invalidAt = CoreMapPalette.validateIndices(indices, palette);
+        if (invalidAt >= 0) {
+            throw new IllegalArgumentException(
+                    "palette index out of range at pixel " + invalidAt + ": " + Byte.toUnsignedInt(indices[invalidAt]));
         }
 
         byte[] tileOrder = new byte[pixelCount];

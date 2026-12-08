@@ -16,6 +16,7 @@
 
 package party.maigo.visiondisplay.core.engine;
 
+import com.google.errorprone.annotations.concurrent.GuardedBy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -30,10 +31,14 @@ import party.maigo.visiondisplay.api.source.ContentSource;
  */
 public final class RecordingEngineListener implements EngineListener {
     private final ReentrantLock lock = new ReentrantLock();
-    private final List<ViewerEvent> enters = new ArrayList<>();
-    private final List<ViewerEvent> leaves = new ArrayList<>();
-    private final List<SourceErrorEvent> errors = new ArrayList<>();
-    private final List<String> playbackEnds = new ArrayList<>();
+
+    @GuardedBy("lock") private final List<ViewerEvent> enters = new ArrayList<>();
+
+    @GuardedBy("lock") private final List<ViewerEvent> leaves = new ArrayList<>();
+
+    @GuardedBy("lock") private final List<SourceErrorEvent> errors = new ArrayList<>();
+
+    @GuardedBy("lock") private final List<String> playbackEnds = new ArrayList<>();
 
     /** Creates an empty recording listener. */
     public RecordingEngineListener() {}

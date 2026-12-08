@@ -541,6 +541,55 @@ final class ContentGroupTest {
                 layout, settings, transport, ticker, listener, executor, () -> {}, countingLogger(new AtomicInteger()));
     }
 
+    @Test
+    void keepsBoundedStateUnderUnwritableAndBandwidthSaturatedLoad() {
+        var ticker = new ManualTicker();
+        var transport = new FakeTransport();
+        var listener = new RecordingEngineListener();
+        EngineSettings defaults = EngineSettings.defaults();
+        var tightBudget = new EngineSettings(
+                defaults.maxFps(),
+                defaults.broadcastThreads(),
+                32L * 1024L,
+                64L * 1024L,
+                defaults.maxTotalMemoryBytes(),
+                defaults.maxScreens(),
+                defaults.maxScreenColumns(),
+                defaults.maxScreenRows(),
+                defaults.mapIdStart(),
+                defaults.groupGrace());
+        ContentGroup group = newGroup(layout(4, 3), tightBudget, transport, ticker, listener, Runnable::run);
+
+        group.postViewerEnter(VIEWER_A, ViewerStatus.ACTIVE);
+        group.postViewerEnter(VIEWER_B, ViewerStatus.ACTIVE);
+        transport.clearSent();
+        transport.markUnwritable(VIEWER_A);
+
+        int frames = 200;
+
+        for (int i = 0; i < frames; i++) {
+            ticker.advance(Duration.ofMillis(50));
+            byte color = (byte) (4 + (i % 200));
+            group.postPushedFrame(group.generation(), new IndexedFrame(4, 3, FrameFixtures.solid(12, color)));
+        }
+
+        assertThat(transport.sentPatchesFor(VIEWER_A)).isEmpty();
+        assertThat(group.counters().framesDropped()).isGreaterThanOrEqualTo(frames);
+        assertThat(group.counters().pausedViewers()).isGreaterThanOrEqualTo(1);
+        assertThat(transport.openPreparedCount()).isZero();
+
+        byte lastColor = (byte) (4 + ((frames - 1) % 200));
+        transport.clearSent();
+        transport.markWritable(VIEWER_A);
+        ticker.advance(Duration.ofSeconds(10));
+        group.schedule();
+
+        List<MapPatch> catchUp = transport.sentPatchesFor(VIEWER_A);
+        assertThat(catchUp).isNotEmpty();
+        assertThat(catchUp).allSatisfy(patch -> assertThat(patch.indices()).containsOnly(lastColor));
+        assertThat(transport.openPreparedCount()).isZero();
+    }
+
     private static ContentGroup newGroup(
             ScreenLayout layout,
             EngineSettings settings,

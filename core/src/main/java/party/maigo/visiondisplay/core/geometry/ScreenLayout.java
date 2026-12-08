@@ -287,6 +287,19 @@ public final class ScreenLayout {
     }
 
     /**
+     * Returns the signed distance from the screen plane along the outward face normal. Positive values are in front of
+     * the screen, negative values are behind it.
+     *
+     * @param x the viewer X coordinate
+     * @param y the viewer Y coordinate
+     * @param z the viewer Z coordinate
+     * @return the signed distance to the screen plane, in blocks
+     */
+    public double signedDistanceToPlane(double x, double y, double z) {
+        return (x - centerX) * normalX + (y - centerY) * normalY + (z - centerZ) * normalZ;
+    }
+
+    /**
      * Returns whether the given world position lies on or in front of the screen plane.
      *
      * @param x the viewer X coordinate
@@ -295,9 +308,7 @@ public final class ScreenLayout {
      * @return {@code true} if the position is on the front side of the screen plane
      */
     public boolean isInFront(double x, double y, double z) {
-        double dot = (x - centerX) * normalX + (y - centerY) * normalY + (z - centerZ) * normalZ;
-
-        return dot >= 0.0;
+        return signedDistanceToPlane(x, y, z) >= 0.0;
     }
 
     /**

@@ -25,12 +25,17 @@ integration and end-to-end tests.
 
 ## State of the project
 
-- No code exists: no Gradle build, no module, no hook, no workflow. The lots of `ROADMAP.md` build the project in
-  order, and the commands of this file work once lot 1 has written the build.
-- Lots done: none. The last task of each lot updates this section.
-- `docs/usage/`, `docs/api/` and `docs/vf/` do not exist. "The readers and their pages" of
-  [docs/agents/writing.md](docs/agents/writing.md) lists each page and the lot that will deliver it.
-- A point that a page lists under "To confirm" is not a fact: the lot or the in-game check named there settles it.
+- All seven Gradle modules (`:api`, `:core`, `:media`, `:backends:bukkit`, `:backends:paper`, `:vision-display`,
+  `:cli`), `build-logic/`, the standalone example plugin in `examples/`, the pre-commit configuration and the GitHub
+  Actions workflows are in place. All Gradle commands of this file are active.
+- Lots done: lots 1 through 11 are implemented and verified by unit tests, architecture tests and JMH benchmarks;
+  lot 12 local preparation (`examples/`, CI compilation, documentation review) is complete. Pushing `master`, running
+  the in-game checks on Spigot, Paper, Leaf and Folia, configuring Maven Central and GitHub Pages, and creating the
+  `v0.1.0` tag remain with the owner.
+- `docs/usage/`, `docs/api/` and `docs/vf/` are complete and reviewed against
+  [docs/agents/writing.md](docs/agents/writing.md).
+- A point that a page still lists under "To confirm" is an in-game or post-release check: the owner settles it when
+  running a real server or publishing the first release.
 - The first release is 0.1.0, delivered by lot 12. While the major version is 0, a minor version may break the API.
   Version 1.0.0 is the decision of the owner alone, once everything works and the owner has approved everything:
   no agent proposes it nor prepares it.

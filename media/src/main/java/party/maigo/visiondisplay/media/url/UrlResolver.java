@@ -29,10 +29,6 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
@@ -44,6 +40,7 @@ import party.maigo.visiondisplay.api.source.ContentSource;
 import party.maigo.visiondisplay.api.source.UrlSource;
 import party.maigo.visiondisplay.api.source.UrlTemplate;
 import party.maigo.visiondisplay.core.engine.Engine;
+import party.maigo.visiondisplay.core.engine.MemoryBudget;
 import party.maigo.visiondisplay.core.provider.FrameProvider;
 import party.maigo.visiondisplay.core.provider.IndexedFrame;
 import party.maigo.visiondisplay.core.provider.SourceContext;
@@ -60,8 +57,6 @@ import party.maigo.visiondisplay.media.file.ImageConverter;
  * Thread-safe.
  */
 public final class UrlResolver implements SourceResolver {
-    private static final String TIMER_THREAD_NAME = "VisionDisplay-url-timer";
-
     record RefreshOutcome(IndexedFrame frame, boolean changed) {}
 
     private final Supplier<UrlSettings> settingsSupplier;
@@ -71,9 +66,8 @@ public final class UrlResolver implements SourceResolver {
     private final Executor ioExecutor;
     private final Executor mediaExecutor;
     private final BiFunction<Runnable, Duration, Cancellable> refreshScheduler;
-    private final @Nullable ScheduledThreadPoolExecutor managedTimer;
+    private final @Nullable RefreshTimer managedTimer;
     private final Ticker ticker;
-    private final System.Logger logger;
     private final Map<UrlCache.Key, CompletableFuture<RefreshOutcome>> inFlight = new ConcurrentHashMap<>();
 
     /**
@@ -95,16 +89,49 @@ public final class UrlResolver implements SourceResolver {
             Executor mediaExecutor,
             Ticker ticker,
             System.Logger logger) {
+        this(
+                settingsSupplier,
+                converter,
+                maxCacheBytes,
+                new MemoryBudget(maxCacheBytes),
+                ioExecutor,
+                mediaExecutor,
+                ticker,
+                logger);
+    }
+
+    /**
+     * Creates a production {@code UrlResolver} sharing the plugin I/O executor, media executor and unified S17
+     * {@link MemoryBudget}.
+     *
+     * @param settingsSupplier supplier of active validated URL settings
+     * @param converter shared image converter (decoder semaphore + Oklab palette cache)
+     * @param maxCacheBytes maximum per-cache byte budget of the URL frame cache
+     * @param memoryBudget unified S17 memory budget shared across canvases, caches and animations
+     * @param ioExecutor shared virtual-thread I/O executor
+     * @param mediaExecutor shared bounded media CPU executor
+     * @param ticker monotonic time source
+     * @param logger injected logger
+     */
+    public UrlResolver(
+            Supplier<UrlSettings> settingsSupplier,
+            ImageConverter converter,
+            long maxCacheBytes,
+            MemoryBudget memoryBudget,
+            Executor ioExecutor,
+            Executor mediaExecutor,
+            Ticker ticker,
+            System.Logger logger) {
         this.settingsSupplier = Objects.requireNonNull(settingsSupplier, "settingsSupplier");
         this.fetcher = new UrlFetcher(settingsSupplier, ioExecutor, ticker, logger);
         this.converter = Objects.requireNonNull(converter, "converter");
-        this.cache = new UrlCache(maxCacheBytes);
+        this.cache = new UrlCache(maxCacheBytes, memoryBudget);
         this.ioExecutor = Objects.requireNonNull(ioExecutor, "ioExecutor");
         this.mediaExecutor = Objects.requireNonNull(mediaExecutor, "mediaExecutor");
         this.ticker = Objects.requireNonNull(ticker, "ticker");
-        this.logger = Objects.requireNonNull(logger, "logger");
-        this.managedTimer = createTimer(logger);
-        this.refreshScheduler = (task, delay) -> scheduleOnTimer(managedTimer, ioExecutor, task, delay);
+        Objects.requireNonNull(logger, "logger");
+        this.managedTimer = new RefreshTimer(ioExecutor, ticker, logger);
+        this.refreshScheduler = managedTimer::schedule;
     }
 
     UrlResolver(
@@ -126,7 +153,7 @@ public final class UrlResolver implements SourceResolver {
         this.refreshScheduler = Objects.requireNonNull(refreshScheduler, "refreshScheduler");
         this.managedTimer = null;
         this.ticker = Objects.requireNonNull(ticker, "ticker");
-        this.logger = Objects.requireNonNull(logger, "logger");
+        Objects.requireNonNull(logger, "logger");
     }
 
     @Override
@@ -179,15 +206,7 @@ public final class UrlResolver implements SourceResolver {
      */
     public void stop(long deadlineNanos) {
         if (managedTimer != null) {
-            managedTimer.shutdownNow();
-            try {
-                long waitNanos = Math.max(0L, deadlineNanos - ticker.nanos());
-                if (!managedTimer.awaitTermination(waitNanos, TimeUnit.NANOSECONDS)) {
-                    logger.log(System.Logger.Level.WARNING, "VisionDisplay URL timer was still running when stopped");
-                }
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-            }
+            managedTimer.stop(deadlineNanos);
         }
 
         fetcher.stop(deadlineNanos);
@@ -243,10 +262,22 @@ public final class UrlResolver implements SourceResolver {
         try {
             CompletableFuture<RefreshOutcome> ignored = CompletableFuture.supplyAsync(
                             () -> fetchBlocking(uri, etag, lastModified), ioExecutor)
-                    .thenCompose(result -> handleFetchResult(key, palette, cached, result))
-                    .whenComplete((outcome, failure) -> finishFetch(key, target, outcome, failure));
+                    .thenComposeAsync(result -> handleFetchResult(key, palette, cached, result), ioExecutor)
+                    .whenComplete((outcome, failure) -> dispatchFinishFetch(key, target, outcome, failure));
         } catch (RejectedExecutionException rejected) {
             finishFetch(key, target, null, new SourceLoadException("media pool busy: load queue full", rejected));
+        }
+    }
+
+    private void dispatchFinishFetch(
+            UrlCache.Key key,
+            CompletableFuture<RefreshOutcome> target,
+            @Nullable RefreshOutcome outcome,
+            @Nullable Throwable failure) {
+        try {
+            ioExecutor.execute(() -> finishFetch(key, target, outcome, failure));
+        } catch (RejectedExecutionException rejected) {
+            finishFetch(key, target, outcome, failure);
         }
     }
 
@@ -318,39 +349,6 @@ public final class UrlResolver implements SourceResolver {
             return MessageDigest.getInstance("SHA-256").digest(body);
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException("SHA-256 unavailable", impossible);
-        }
-    }
-
-    private static ScheduledThreadPoolExecutor createTimer(System.Logger logger) {
-        ThreadFactory factory = Thread.ofPlatform()
-                .name(TIMER_THREAD_NAME)
-                .daemon(true)
-                .uncaughtExceptionHandler((thread, error) ->
-                        logger.log(System.Logger.Level.ERROR, "Uncaught error on " + thread.getName(), error))
-                .factory();
-        var timer = new ScheduledThreadPoolExecutor(1, factory);
-        timer.setRemoveOnCancelPolicy(true);
-
-        return timer;
-    }
-
-    private static Cancellable scheduleOnTimer(
-            ScheduledThreadPoolExecutor timer, Executor ioExecutor, Runnable task, Duration delay) {
-        try {
-            ScheduledFuture<?> future = timer.schedule(
-                    () -> {
-                        try {
-                            ioExecutor.execute(task);
-                        } catch (RejectedExecutionException ignored) {
-                            // Plugin shutting down; drop refresh.
-                        }
-                    },
-                    Math.max(1L, delay.toNanos()),
-                    TimeUnit.NANOSECONDS);
-
-            return () -> future.cancel(false);
-        } catch (RejectedExecutionException ignored) {
-            return () -> {};
         }
     }
 }
