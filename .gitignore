@@ -1,0 +1,52 @@
+# The roadmap, kept local and never committed
+/ROADMAP.md
+
+# Gradle. The lockfiles and gradle/verification-metadata.xml are committed: no pattern of this file may match them.
+.gradle/
+build/
+.kotlin/
+# The wrapper jar is committed, also where a personal ignore file excludes every jar.
+!gradle/wrapper/gradle-wrapper.jar
+
+# IDEs and their output
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+out/
+bin/
+
+# The operating system and the JVM
+.DS_Store
+*.log
+
+# The env files, the keys and the keystores, which hold secrets, wherever they are.
+# .env.example holds names without values and is shared.
+.env
+.env.*
+!.env.example
+*.asc
+*.gpg
+*.pem
+*.key
+*.jks
+*.p12
+/local.properties
+
+# Local settings and scratch files of coding agents; .agents/, .claude/settings.json and .claude/hooks/ are shared.
+AGENTS.local.md
+/.agents/tmp/
+CLAUDE.local.md
+/.claude/settings.local.json
+/.claude/tmp/
+
+# The workspaces of the execute skill: the ledger, the briefs, the reports and the review packages of each plan
+/.orchestration/
+
+# The working folder that the superpowers skills of a coding agent create; nothing of it is shared
+/.superpowers/
+
+# The local Minecraft server of the in-game checks; no agent starts it
+/run/

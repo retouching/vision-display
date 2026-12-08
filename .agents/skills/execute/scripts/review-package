@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Writes the review package of a change: one file with the list of the commits, the stat, the names of the deleted
+# files, the changes of the dependencies and of the wrapper, and the diff with ten lines of context.
+#
+# usage: review-package <base> <head|index> <workspace>        (from the root of the repository)
+#   <base>         a commit or a tree
+#   <head|index>   a commit or a tree, or the word `index` for the staged tree of a task that is not committed yet
+# output: <workspace>/review-<base>..<head>.diff
+# exit codes: 0 the package is written; 1 with `index`, a file is unstaged or untracked, so the reviewed tree would
+# not be the tested one; 2 misuse.
+#
+# Left out of the diff: the Gradle lockfiles and gradle/verification-metadata.xml (generated; every added or removed
+# line of a lockfile has its own section), the wrapper jar and the binary test files (the stat names them), the
+# content of the deleted files.
+set -euo pipefail
+
+if [ "$#" -ne 3 ] || [[ $1 == -* || $2 == -* ]]; then
+    echo "usage: review-package <base> <head|index> <workspace>" >&2
+    exit 2
+fi
+if ! prefix=$(git rev-parse --show-prefix 2> /dev/null) || [ -n "$prefix" ]; then
+    echo "review-package: run it from the root of the repository" >&2
+    exit 2
+fi
+
+# Prints the short id of the commit or of the tree $1.
+resolve() {
+    if ! git rev-parse --verify --quiet "$1^{tree}" > /dev/null 2>&1; then
+        echo "review-package: $1 is neither a commit nor a tree of this repository" >&2
+        return 2
+    fi
+    git rev-parse --short "$1"
+}
+
+is_commit() {
+    git rev-parse --verify --quiet "$1^{commit}" > /dev/null 2>&1
+}
+
+base=$(resolve "$1")
+if [ "$2" = "index" ]; then
+    not_staged=$(git status --porcelain --untracked-files=all | grep -E '^(.[^ ]|\?\?)' || true)
+    if [ -n "$not_staged" ]; then
+        echo "review-package: unstaged or untracked files, so the review would not read the tested tree:" >&2
+        echo "$not_staged" >&2
+        exit 1
+    fi
+    head=$(git rev-parse --short "$(git write-tree)")
+    commits="(not committed: the tree of the index, $head)"
+    count="the index"
+elif is_commit "$1" && is_commit "$2"; then
+    head=$(resolve "$2")
+    commits=$(git log --oneline "$base..$head")
+    count="$(git rev-list --count "$base..$head") commit(s)"
+    [ -n "$commits" ] || commits="(no commit from $base to $head)"
+else
+    head=$(resolve "$2")
+    commits="(no list: $base or $head is a tree, not a commit)"
+    count="two trees"
+fi
+
+workspace=$3
+package="$workspace/review-$base..$head.diff"
+lockfiles=(':(glob)**/gradle.lockfile' ':(glob)**/*-gradle.lockfile')
+left_out=(
+    ':(exclude,glob)**/gradle.lockfile'
+    ':(exclude,glob)**/*-gradle.lockfile'
+    ':(exclude)gradle/verification-metadata.xml'
+    ':(exclude)gradle/wrapper/gradle-wrapper.jar'
+    ':(exclude,glob)**/*.vf' ':(exclude,glob)**/*.png' ':(exclude,glob)**/*.gif'
+    ':(exclude,glob)**/*.webp' ':(exclude,glob)**/*.jpg' ':(exclude,glob)**/*.jpeg'
+)
+lock_changes=$(git diff -U0 "$base" "$head" -- "${lockfiles[@]}" | grep -E '^(diff --git|[+-][^+-])' || true)
+
+mkdir -p "$workspace"
+{
+    echo "=== Commits ==="
+    echo "$commits"
+    echo
+    echo "=== Stat ==="
+    git diff -M --stat=200 "$base" "$head"
+    echo
+    echo "=== Deleted files (content left out) ==="
+    git diff -M --name-only --diff-filter=D "$base" "$head"
+    echo
+    echo "=== Dependency and wrapper changes (each added or removed line of a lockfile, to check against the brief) ==="
+    git diff --stat=200 "$base" "$head" -- gradle/wrapper gradle/verification-metadata.xml
+    echo "$lock_changes"
+    echo
+    echo "=== Diff of the added, changed, moved and retyped files ==="
+    echo "(left out: the lockfiles, the verification metadata, the wrapper jar and the binary test files)"
+    git diff -M -U10 --diff-filter=AMRT "$base" "$head" -- . "${left_out[@]}"
+} > "$package"
+
+echo "wrote $package: $count, head $head, $(wc -c < "$package") bytes"

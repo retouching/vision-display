@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Writes the brief of one task of a plan: the text of the plan from the heading `### Task <id>:` to the end of the
+# task. A task ends at the next task heading, at a heading of level 1 to 3 or at a line `---`, outside any code
+# block. A code block may hold another one: a block closes on a fence of the same character, at least as long as the
+# fence that opened it.
+#
+# usage: task-brief <plan> <task id> <workspace>        (from the root of the repository)
+# output: <workspace>/task-<id>-brief.md
+# exit codes: 0 the brief is written; 1 no such task, a task id written twice, or a code block that never closes;
+# 2 misuse.
+set -euo pipefail
+
+if [ "$#" -ne 3 ]; then
+    echo "usage: task-brief <plan> <task id> <workspace>" >&2
+    exit 2
+fi
+
+plan=$1
+id=$2
+workspace=$3
+
+if ! prefix=$(git rev-parse --show-prefix 2> /dev/null) || [ -n "$prefix" ]; then
+    echo "task-brief: run it from the root of the repository" >&2
+    exit 2
+fi
+if [[ ! $id =~ ^[[:alnum:]]+([.-][[:alnum:]]+)*$ ]]; then
+    echo "task-brief: a task id is letters and digits, with single dots or hyphens inside (1, 3.1, 4-b): $id" >&2
+    exit 2
+fi
+if [ ! -f "$plan" ] || [ ! -r "$plan" ]; then
+    echo "task-brief: no readable plan at $plan" >&2
+    exit 2
+fi
+
+brief="$workspace/task-$id-brief.md"
+mkdir -p "$workspace"
+
+if ! awk -v id="$id" '
+    function fail(message) {
+        print "task-brief: " message > "/dev/stderr"
+        exit 1
+    }
+
+    {
+        text = $0
+        sub(/^[ \t]+/, "", text)
+
+        if (match(text, /^(```+|~~~+)/)) {
+            marker = substr(text, 1, RLENGTH)
+
+            if (fence == "") {
+                fence = marker
+                opened = NR
+            } else if (substr(marker, 1, 1) == substr(fence, 1, 1) && length(marker) >= length(fence) \
+                    && text ~ /^[`~]+[ \t]*$/) {
+                fence = ""
+            }
+        } else if (fence == "") {
+            if ($0 ~ /^###? Task [^:]+:/) {
+                heading = $0
+                sub(/^#+ Task /, "", heading)
+                sub(/:.*/, "", heading)
+                ids = ids (ids == "" ? "" : ", ") heading
+                inside = ((heading "") == (id ""))
+                blank = 0
+
+                if (inside) {
+                    found++
+                }
+            } else if ($0 ~ /^##?#? / || $0 == "---") {
+                inside = 0
+            }
+        }
+
+        if (inside) {
+            if (text == "") {
+                blank++
+            } else {
+                for (; blank > 0; blank--) {
+                    print ""
+                }
+                print
+            }
+        }
+    }
+
+    END {
+        if (fence != "") {
+            fail("the code block opened at line " opened " of " FILENAME " never closes")
+        }
+        if (found == 0) {
+            fail("no task " id " in " FILENAME " (its tasks: " (ids == "" ? "none" : ids) ")")
+        }
+        if (found > 1) {
+            fail("task " id " is written " found " times in " FILENAME)
+        }
+    }
+' "$plan" > "$brief"; then
+    rm -f "$brief"
+    exit 1
+fi
+
+echo "wrote $brief: $(wc -l < "$brief") lines"
