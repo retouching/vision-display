@@ -1,0 +1,11 @@
+plugins {
+    id("visiondisplay.java")
+    id("visiondisplay.shadow")
+}
+
+dependencies {
+    implementation(project(":backends:paper"))
+    implementation(project(":media"))
+
+    compileOnly(libs.spigot.api)
+}

@@ -1,0 +1,9 @@
+plugins {
+    id("visiondisplay.java")
+}
+
+dependencies {
+    api(project(":backends:bukkit"))
+
+    compileOnly(libs.paper.api)
+}
