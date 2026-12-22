@@ -2,7 +2,7 @@
 foojay = "1.0.0"
 spotless = "8.12.0"
 errorprone-plugin = "5.2.0"
-errorprone = "2.53.0"
+errorprone = "2.54.0"
 nullaway = "0.14.4"
 shadow = "9.6.1"
 maven-publish = "0.37.0"
